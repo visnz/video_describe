@@ -27,6 +27,7 @@ class Settings:
     allow_shared_password: bool = False
     daily_limit: int = 2
     global_daily_limit: int = 10
+    session_hours: int = 48
 
     @classmethod
     def from_env(cls):
@@ -56,4 +57,5 @@ class Settings:
             download_cache_hours=int(os.environ.get('WEB_DOWNLOAD_CACHE_HOURS','24')),
             allow_shared_password=os.environ.get('WEB_ALLOW_SHARED_PASSWORD','0')=='1',
             daily_limit=int(os.environ.get('WEB_USER_DAILY_LIMIT','2')),
-            global_daily_limit=int(os.environ.get('WEB_GLOBAL_DAILY_LIMIT','10')))
+            global_daily_limit=int(os.environ.get('WEB_GLOBAL_DAILY_LIMIT','10')),
+            session_hours=int(os.environ.get('WEB_SESSION_HOURS','48')))

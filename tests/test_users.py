@@ -21,6 +21,31 @@ if WEB:
 
 @unittest.skipUnless(WEB,'Web extras required')
 class UserTests(unittest.TestCase):
+    def test_login_expires_after_48_hours_without_polling_renewal(self):
+        with temporary() as folder:
+            root=Path(folder);u,code=Users(root).generate(['安比'],2)[0]
+            app=create_app(Settings(root));c=app.test_client();self.login(c,code)
+            self.assertEqual(app.config['PERMANENT_SESSION_LIFETIME'].total_seconds(),48*3600)
+            self.assertFalse(app.config['SESSION_REFRESH_EACH_REQUEST'])
+            old=time.time()-47*3600
+            with c.session_transaction() as s:s['authenticated_at']=old
+            self.assertEqual(c.get('/api/tasks').status_code,200)
+            with c.session_transaction() as s:self.assertEqual(s['authenticated_at'],old)
+            with c.session_transaction() as s:s['authenticated_at']=time.time()-48*3600
+            self.assertEqual(c.get('/api/tasks').status_code,401)
+            self.assertTrue(c.get('/').location.endswith('/login'))
+            self.login(c,code)
+            self.assertEqual(c.get('/api/tasks').status_code,200)
+            with c.session_transaction() as s:self.assertEqual(s['owner'],u['id'])
+
+    def test_pre_upgrade_admin_cookie_requires_reauthentication(self):
+        with temporary() as folder:
+            root=Path(folder);Users(root).generate(['妮可'],2)
+            app=create_app(Settings(root));c=app.test_client()
+            with c.session_transaction() as s:s.update(owner='old-admin',admin=True,permanent=True)
+            self.assertEqual(c.get('/api/admin/users').status_code,401)
+            self.assertEqual(c.get('/healthz').status_code,200)
+
     def login(self, client, code):
         token=re.search(r'name="csrf-token" content="([^"]+)"',client.get('/login').text)[1]
         response=client.post('/login',data={'csrf':token,'password':code})

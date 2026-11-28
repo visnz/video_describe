@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, session, url_for
 from werkzeug.security import check_password_hash
+from . import __version__
 
 from .download import validate_bilibili_url
 from .export import DOCUMENTS
@@ -88,6 +89,8 @@ def rendered_markdown(text, id):
 
 def create_app(settings: Settings | None = None):
     settings=settings or Settings.from_env()
+    if settings.session_hours<=0:
+        raise ValueError('登录凭证有效期必须大于0小时。')
     queue=TaskQueue(settings.root,settings.max_pending,settings.per_owner,settings.daily_limit,settings.global_daily_limit)
     users=Users(settings.root)
     if not settings.admin_hash and not (settings.allow_shared_password and settings.password_hash):
@@ -106,7 +109,7 @@ def create_app(settings: Settings | None = None):
     app=Flask(__name__,template_folder='web_templates',static_folder='web_static',static_url_path='/static')
     app.config.update(SECRET_KEY=key,MAX_CONTENT_LENGTH=settings.upload_bytes,MAX_FORM_MEMORY_SIZE=16384,MAX_FORM_PARTS=10,
         SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE='Lax',SESSION_COOKIE_SECURE=settings.secure_cookie,
-        PERMANENT_SESSION_LIFETIME=timedelta(hours=12))
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=settings.session_hours),SESSION_REFRESH_EACH_REQUEST=False)
     app.extensions['task_queue']=queue
     app.extensions['web_settings']=settings
     if settings.trust_proxy:
@@ -126,6 +129,14 @@ def create_app(settings: Settings | None = None):
     @app.before_request
     def authenticate():
         public=request.endpoint in ('login','health','ready','static')
+        if not public and session.get('owner'):
+            logged_in=session.get('authenticated_at')
+            if (not isinstance(logged_in,(int,float)) or isinstance(logged_in,bool)
+                    or not 0<=time.time()-logged_in<settings.session_hours*3600):
+                # Invalidate pre-migration cookies too; polling cannot renew a login.
+                session.clear()
+                if request.path.startswith('/api/'):abort(401)
+                return redirect(url_for('login'))
         if not public and not session.get('owner'):
             if request.path.startswith('/api/'):
                 abort(401)
@@ -185,14 +196,14 @@ def create_app(settings: Settings | None = None):
                 owner=account['id'] if account else 'admin' if is_admin else session.get('owner') or secrets.token_hex(16)
                 session.clear()
                 session.update(owner=owner,account_id=account['id'] if account else '',user_label=account['label'] if account else '管理员' if is_admin else '旧会话',
-                               legacy=legacy,admin=is_admin,csrf=secrets.token_urlsafe(24),permanent=True)
+                               legacy=legacy,admin=is_admin,csrf=secrets.token_urlsafe(24),permanent=True,authenticated_at=time.time())
                 with attempt_lock:
                     attempts.pop(ip,None)
                 return redirect(url_for('index'))
             with attempt_lock:
                 attempts[ip]=(start,count+1)
             error='口令不正确。'
-        return render_template('login.html',error=error),401 if error else 200
+        return render_template('login.html',error=error,session_hours=settings.session_hours),401 if error else 200
 
     @app.post('/logout')
     def logout():
@@ -403,7 +414,7 @@ def create_app(settings: Settings | None = None):
     def health():
         try:
             queue.setting('paused')
-            return jsonify(status='ok',worker_alive=worker_alive())
+            return jsonify(status='ok',worker_alive=worker_alive(),version=__version__)
         except Exception:
             return jsonify(status='unavailable'),503
 
