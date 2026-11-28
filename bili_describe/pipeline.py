@@ -186,6 +186,7 @@ def analyze(job: Path, cloud: Cloud, segments: list[dict], mode: str, window: fl
         # A model cannot claim to have seen a frame that was not supplied in this request.
         visible = {r['id']: r for r in segments + candidates}
         handoff = build_handoff(raw, visible, software)
+        handoff['issues'].extend(manifest.get('media_warnings', []))
         return {'format_version': 1, 'mode': mode, 'profile': profile, 'software': software,
                 'overview': handoff['goal']['value'], 'chapters': chapters,
                 'reproduction_observations': raw, 'reproduction': handoff,

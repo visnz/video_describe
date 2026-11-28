@@ -31,6 +31,8 @@ def time_link(seconds: float, source_url: str, evidence_id: str = '') -> str:
 
 def render_evidence(job: Path, segments: list[dict], manifest: dict) -> None:
     lines = ['# 原始证据', '', '转写与 OCR 可能有误。本文件保留来源，供教程核对。', '', '## 转写', '']
+    if manifest.get('media_warnings'):
+        lines[4:4] = ['媒体提示：' + safe(x) for x in manifest['media_warnings']] + ['']
     for row in segments:
         lines += [f'<a id="{row["id"].lower()}"></a>', '',
                   f'### {row["id"]} · {clock(row["start"])}–{clock(row["end"])}', '', safe(row['text']), '']
