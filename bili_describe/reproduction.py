@@ -282,6 +282,8 @@ def render_handoff(job: Path, handoff: dict) -> Path:
 
     lines = ['# 复现入口', '', '> 仅依据视频提炼，尚未执行软件复现；先读本页，细节按链接回查。', '',
              '## 1. 目标效果与环境', '', fact_line(handoff['goal']), '']
+    if handoff.get('generation_warning'):
+        lines[2:2] = ['> **入口未完成**：' + safe(handoff['generation_warning']), '']
     lines += ['- ' + fact_line(x) for x in handoff['environment'] + handoff['resources']] + ['']
     lines += ['## 2. 关键截图', '']
     # Embed at most effect + graph; detail images stay one click away.

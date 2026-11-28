@@ -66,6 +66,22 @@ class ReproductionTests(unittest.TestCase):
             self.assertEqual([x[0] for x in calls],['analyze','analyze','handoff'])
             self.assertIn('软件由 software 提供',calls[0][1])
             self.assertEqual(doc['reproduction']['software'],'speedtree')
+            # A failed final overview must not discard paid-for full chapters.
+            with patch.object(cloud,'chat',side_effect=ValueError('handoff 输出被截断')) as again:
+                partial=analyze(job,cloud,[],'detailed',15,{'terms':[]},software='speedtree',frame_interval=3)
+            self.assertEqual(again.call_count,1)  # Both analyzed windows came from cache.
+            self.assertEqual(partial['chapters'],doc['chapters'])
+            self.assertIn('入口未完成',partial['reproduction']['generation_warning'])
+            self.assertEqual(partial['reproduction']['nodes'],[])
+            self.assertFalse(partial['practice_verified'])
+            from bili_describe.reproduction import render_handoff
+            from bili_describe.export import package_result
+            write_json(job/'transcript.json',{'segments':[]})
+            (job/'tutorial.md').write_text('full original steps',encoding='utf-8')
+            report=render_handoff(job,partial['reproduction']).read_text(encoding='utf-8')
+            self.assertIn('**入口未完成**',report)
+            self.assertIn('(tutorial.md)',report)
+            self.assertTrue(package_result(job,job/'result').is_file())
 
     def test_ice_node_ownership_height_and_normal_chain(self):
         raw, evidence = fixture()

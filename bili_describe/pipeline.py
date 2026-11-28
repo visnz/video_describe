@@ -177,15 +177,34 @@ def analyze(job: Path, cloud: Cloud, segments: list[dict], mode: str, window: fl
     if profile == 'tutorial':
         manifest = read_json(job / 'manifest.json')
         candidates = choose_frames(manifest['frames'], chapters)
-        inputs = {'software': software, 'duration': duration, 'chapters': chapters,
+        # The full chapters remain the tutorial. The handoff needs identity/settings/
+        # uncertainty inventories, not another copy of every verbose action/result.
+        inventory = [{k:c[k] for k in ('title','summary','software_version') if k in c} | {
+            'steps': [{k:s[k] for k in ('title','start','end','parameters','connections',
+                'evidence_ids','status','uncertainties','time_kind') if k in s} for s in c['steps']]
+            } for c in chapters]
+        inputs = {'software': software, 'duration': duration, 'chapters': inventory,
                   'transcript': segments, 'candidate_frames': candidates,
                   'note': '逐窗分析不是事实，必须用所附截图和原话复核。未附截图不得标画面确认。'}
         content = [{'type': 'text', 'text': json.dumps(inputs, ensure_ascii=False)}] + visual_content(job, candidates)
-        raw = parse_object(cloud.chat(os.environ.get('VISION_MODEL', 'qwen4-max'),
-            [{'role': 'system', 'content': prompt('reproduction')}, {'role': 'user', 'content': content}], 'handoff'))
+        warning = ''
+        try:
+            raw = parse_object(cloud.chat(os.environ.get('VISION_MODEL', 'qwen4-max'),
+                [{'role': 'system', 'content': prompt('reproduction')}, {'role': 'user', 'content': content}], 'handoff'))
+        except (ValueError, RuntimeError) as exc:
+            # Do not discard completed chapters when the final overview fails. This
+            # is an explicitly incomplete entry, never a fabricated reconstruction.
+            warning = '最终复现入口未完成：' + redact_error(exc)[:500] + ' 完整步骤和原始证据已保留，请先按 tutorial.md 查阅。'
+            print(warning, flush=True)
+            fact = {'value': warning, 'basis': 'unknown', 'state': 'unknown', 'evidence_ids': [], 'at': 0}
+            raw = {'goal': fact, 'unknowns': [fact], 'screenshots': [
+                {'evidence_id': f['id'], 'purpose': 'detail', 'note': '候选回查画面，未确认最终状态'}
+                for f in candidates[:1] + candidates[-1:] if f]}
         # A model cannot claim to have seen a frame that was not supplied in this request.
         visible = {r['id']: r for r in segments + candidates}
         handoff = build_handoff(raw, visible, software)
+        if warning:
+            handoff['generation_warning'] = warning
         handoff['issues'].extend(manifest.get('media_warnings', []))
         return {'format_version': 1, 'mode': mode, 'profile': profile, 'software': software,
                 'overview': handoff['goal']['value'], 'chapters': chapters,
