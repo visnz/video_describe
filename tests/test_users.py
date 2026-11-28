@@ -21,6 +21,18 @@ if WEB:
 
 @unittest.skipUnless(WEB,'Web extras required')
 class UserTests(unittest.TestCase):
+    def test_stale_login_form_returns_fresh_form_instead_of_json(self):
+        with temporary() as folder:
+            root=Path(folder);u,code=Users(root).generate(['安比'],2)[0]
+            app=create_app(Settings(root));c=app.test_client()
+            c.get('/login')
+            page=c.post('/login',data={'csrf':'stale-token','password':code})
+            self.assertEqual(page.status_code,403)
+            self.assertEqual(page.mimetype,'text/html')
+            self.assertIn('登录页面已过期',page.text)
+            token=re.search(r'name="csrf-token" content="([^"]+)"',page.text)[1]
+            self.assertEqual(c.post('/login',data={'csrf':token,'password':code}).status_code,302)
+
     def test_login_expires_after_48_hours_without_polling_renewal(self):
         with temporary() as folder:
             root=Path(folder);u,code=Users(root).generate(['安比'],2)[0]

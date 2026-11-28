@@ -151,6 +151,10 @@ def create_app(settings: Settings | None = None):
             received=request.headers.get('X-CSRF-Token','') or (request.form.get('csrf','') if request.endpoint=='login' else '')
             expected=session.get('csrf','')
             if not expected or not hmac.compare_digest(received,expected):
+                if request.endpoint=='login':
+                    session.clear()
+                    return render_template('login.html',error='登录页面已过期，请重新输入完整用户代码。',
+                                           session_hours=settings.session_hours),403
                 abort(403)
 
     @app.after_request
