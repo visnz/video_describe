@@ -15,7 +15,41 @@ notice.textContent='已加入队列 · '+result.id.slice(0,8);await poll();}catc
 const states={uploading:'上传中',queued:'排队中',running:'处理中',completed:'已完成',failed:'失败',cancelled:'已取消',expired:'已过期'};
 const phases={starting:'准备开始',downloading:'下载视频',checking:'检查视频',processing:'提炼步骤与证据',packaging:'整理 WebP 与 ZIP',done:'可以下载'};
 function node(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n;}
-async function poll(){try{const data=await api('/api/tasks');paused=data.paused;document.getElementById('connection').textContent=data.worker_alive?'Worker 在线':'Worker 离线';document.getElementById('queue-hint').textContent=paused?'队列已暂停领取新任务，当前任务仍会继续。':(data.worker_alive?'全局一次处理一个视频；排队任务会依次开始。':'处理进程未在线，提交的任务会保留在队列中。');const pause=document.getElementById('pause-queue');if(pause)pause.textContent=paused?'恢复队列':'暂停领取新任务';const list=document.getElementById('task-list');list.replaceChildren();if(!data.tasks.length){list.append(node('div','empty','还没有任务。先提交一个视频吧。'));return;}for(const task of data.tasks){const card=node('div','task '+task.state);card.append(node('div','task-title',task.title));const meta=node('div','task-meta');meta.append(node('span','task-status',states[task.state]||task.state),node('span','',phases[task.phase]||(task.position?'队列位置 '+task.position:task.id.slice(0,8))));meta.append(node('span','',task.id.slice(0,8)));if(task.submitted_ip)meta.append(node('span','','提交 IP '+task.submitted_ip));card.append(meta);if(task.error)card.append(node('p','small error',task.error));const links=node('div','task-links');if(task.source_url){const source=node('a','','原视频 ↗');source.href=task.source_url;source.target='_blank';source.rel='noopener noreferrer';links.append(source);}if(task.own&&task.state==='completed'){for(const [file,label] of [['summary.md','复现入口'],['tutorial.md','完整步骤'],['evidence.md','原始证据']]){const a=node('a','',label);a.href='/tasks/'+task.id+'/view/'+file;links.append(a);}const a=node('a','','下载 ZIP ↓');a.href='/api/tasks/'+task.id+'/download';links.append(a);}if(task.own&&['queued','running','uploading'].includes(task.state)){const cancel=node('button','quiet','取消');cancel.onclick=async()=>{await api('/api/tasks/'+task.id+'/cancel',{method:'POST'});poll();};links.append(cancel);}card.append(links);list.append(card);}}catch(error){document.getElementById('connection').textContent='连接中断';}}
+const expandedErrors=new Set();let lastTasks='';
+async function poll(){
+ try{
+  const data=await api('/api/tasks');paused=data.paused;
+  document.getElementById('connection').textContent=data.worker_alive?'Worker 在线':'Worker 离线';
+  document.getElementById('queue-hint').textContent=paused?'队列已暂停领取新任务，当前任务仍会继续。':(data.worker_alive?'全局一次处理一个视频；排队任务会依次开始。':'处理进程未在线，提交的任务会保留在队列中。');
+  const pause=document.getElementById('pause-queue');if(pause)pause.textContent=paused?'恢复队列':'暂停领取新任务';
+  const signature=JSON.stringify(data.tasks);if(signature===lastTasks)return;lastTasks=signature;
+  const list=document.getElementById('task-list');list.replaceChildren();
+  const table=node('table','queue-table');const head=node('thead');const hrow=node('tr');
+  const columns=['视频 / 任务 ID','状态 / 阶段'];if(pause)columns.push('提交 IP');columns.push('提交时间','操作');
+  for(const title of columns)hrow.append(node('th','',title));head.append(hrow);table.append(head);
+  const body=node('tbody');table.append(body);list.append(table);
+  if(!data.tasks.length){const row=node('tr'),cell=node('td','empty','还没有任务，先提交一个视频吧。');cell.colSpan=columns.length;row.append(cell);body.append(row);return;}
+  for(const task of data.tasks){
+   const row=node('tr','task-row '+task.state);
+   const title=node('td','video-cell');title.append(node('div','task-title',task.title),node('code','task-id',task.id.slice(0,8)));
+   if(task.source_url){const a=node('a','source-link','原视频 ↗');a.href=task.source_url;a.target='_blank';a.rel='noopener noreferrer';title.append(a);}
+   row.append(title);
+   const status=node('td','status-cell');status.append(node('span','task-status status-'+task.state,states[task.state]||task.state),node('div','small muted',phases[task.phase]||(task.position?'队列位置 '+task.position:'')));
+   if(task.error){const details=node('details','task-error'),summary=node('summary','','查看原因');details.append(summary,node('p','small error',task.error));details.open=expandedErrors.has(task.id);details.ontoggle=()=>{if(details.open)expandedErrors.add(task.id);else expandedErrors.delete(task.id);};status.append(details);}
+   row.append(status);
+   if(pause)row.append(node('td','ip-cell',task.submitted_ip||'未记录'));
+   const date=new Date(task.created*1000),when=node('time','',date.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}));when.dateTime=date.toISOString();const timeCell=node('td','time-cell');timeCell.append(when);row.append(timeCell);
+   const actions=node('td','action-cell'),links=node('div','task-links');
+   if(task.own&&task.state==='completed'){
+    for(const [file,label] of [['summary.md','复现入口'],['tutorial.md','完整步骤'],['evidence.md','原始证据']]){const a=node('a','',label);a.href='/tasks/'+task.id+'/view/'+file;links.append(a);}
+    const zip=node('a','','下载 ZIP ↓');zip.href='/api/tasks/'+task.id+'/download';links.append(zip);
+   }
+   if(task.own&&['queued','running','uploading'].includes(task.state)){const cancel=node('button','quiet','取消');cancel.onclick=async()=>{await api('/api/tasks/'+task.id+'/cancel',{method:'POST'});poll();};links.append(cancel);}
+   if(!links.childElementCount)links.append(node('span','muted','—'));
+   actions.append(links);row.append(actions);body.append(row);
+  }
+ }catch(error){document.getElementById('connection').textContent='连接中断';}
+}
 document.getElementById('pause-queue')?.addEventListener('click',async()=>{try{await api('/api/admin/queue',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paused:!paused})});poll();}catch(error){notice.textContent=error.message;}});
 poll();setInterval(poll,3000);
 }

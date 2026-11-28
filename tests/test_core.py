@@ -170,6 +170,33 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.step['parameters'][0]['sources'], ['T00001', 'F0000000000'])
         self.assertIn('F0000000000', self.step['evidence_ids'])
 
+    def test_single_frame_point_preserves_step_without_inventing_duration(self):
+        self.step.update(start=188, end=188, evidence_ids=['F0000188000'], parameters=[])
+        self.evidence={'F0000188000': {'time': 188}}
+        validate_steps(self.document, 180, 210, self.evidence)
+        validate_steps(self.document, 180, 210, self.evidence)
+        self.assertEqual((self.step['start'], self.step['end']), (188,188))
+        self.assertEqual(self.step['time_kind'], 'point')
+        self.assertEqual(self.step['status'], 'uncertain')
+        self.assertEqual(len(self.step['uncertainties']), 1)
+        from bili_describe.render import render_document
+        with temporary() as folder:
+            job=Path(folder)
+            write_json(job/'manifest.json', {'source_name':'synthetic.mp4','duration':210,'frames':[]})
+            write_json(job/'transcript.json', {'segments':[]})
+            output=render_document(job,{'chapters':[self.document]},'detailed').read_text(encoding='utf-8')
+            self.assertIn('单帧观察（操作起止未知）',output)
+            self.assertNotIn('–00:03:08',output)
+
+    def test_unbacked_point_reverse_and_outside_window_still_rejected(self):
+        self.step['parameters']=[]
+        self.step['evidence_ids']=['F0000188000']
+        evidence={'F0000188000': {'time': 188}}
+        for a,b in ((189,189),(210,210),(188,187)):
+            self.step.update(start=a,end=b)
+            with self.subTest(a=a,b=b), self.assertRaises(ValueError):
+                validate_steps(self.document,180,200,evidence)
+
     def test_cross_window_sentence_is_clipped_without_losing_source_bounds(self):
         self.step['start'], self.step['end'] = 2, 4
         self.evidence['T00001'] = {'start': 2, 'end': 4}

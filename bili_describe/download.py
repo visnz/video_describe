@@ -19,9 +19,9 @@ def validate_bilibili_url(url: str) -> str:
         page=q.get('p',['1'])[0]
         if not page.isdigit() or not 1<=int(page)<=10000:
             raise ValueError('视频分P参数无效。')
-        return f'https://www.bilibili.com{p.path}'+(f'?p={int(page)}' if page!='1' else '')
+        return f'https://www.bilibili.com{p.path.rstrip("/")}' + (f'?p={int(page)}' if int(page)!=1 else '')
     if p.hostname=='b23.tv' and re.fullmatch(r'/[A-Za-z0-9]+/?',p.path):
-        return 'https://b23.tv'+p.path
+        return 'https://b23.tv'+p.path.rstrip('/')
     raise ValueError('只接受 bilibili.com/video/... 或 b23.tv 的单视频链接。')
 
 

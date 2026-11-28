@@ -21,7 +21,7 @@ def validate_steps(data: dict, start: float, end: float, evidence: dict, profile
     strings(data.setdefault('prerequisites', []), 'prerequisites')
     strings(data.setdefault('gaps', []), 'gaps')
     strings(data.setdefault('people', []), 'people')
-    for step in data['steps']:
+    for index, step in enumerate(data['steps'], 1):
         if not isinstance(step, dict):
             raise ValueError('step 必须为对象。')
         for field in ('title', 'state', 'result'):
@@ -30,12 +30,22 @@ def validate_steps(data: dict, start: float, end: float, evidence: dict, profile
         a, b = step.get('start'), step.get('end')
         if (isinstance(a, bool) or isinstance(b, bool) or not isinstance(a, (float, int))
                 or not isinstance(b, (float, int)) or not math.isfinite(a) or not math.isfinite(b)
-                or a < start - .01 or b > end + .01 or a < 0 or b <= a):
-            raise ValueError('模型步骤时间超出当前窗口或起止顺序错误。')
+                or a < start - .01 or b > end + .01 or a < 0 or b < a):
+            raise ValueError(f'步骤 {index} 时间 {a!r}–{b!r}s 无效；当前窗口 {start:g}–{end:g}s。')
         strings(step.get('actions'), 'actions', True)
         ids = strings(step.get('evidence_ids'), 'evidence_ids', True)
         if any(x not in evidence for x in ids):
             raise ValueError('模型引用了不存在的证据 ID。')
+        if a == b:
+            # A still image proves a point observation, not the duration of an operation.
+            # Keep the original timestamp and every step; never invent an end time.
+            if not any('time' in evidence[x] and abs(evidence[x]['time']-a) <= .01 for x in ids):
+                raise ValueError(f'步骤 {index} 的单帧时间 {a:g}s 没有对应截图依据。')
+            step['time_kind'] = 'point'
+            notes = strings(step.setdefault('uncertainties', []), 'uncertainties')
+            note = '仅定位到单帧观察，完整操作的起止时间未知；请回查此时刻前后画面。'
+            if note not in notes:
+                notes.append(note)
         nearby = any((evidence[x].get('start', evidence[x].get('time', 0)) <= b + 15
                       and evidence[x].get('end', evidence[x].get('time', 0)) >= a - 15) for x in ids)
         if not nearby:

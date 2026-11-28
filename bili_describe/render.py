@@ -101,8 +101,9 @@ def render_document(job: Path, document: dict, mode: str, source_url: str = '') 
             refs = step['evidence_ids']
             timestamp = time_link(step['start'], source_url, refs[0])
             label = {'observed': '来源直接支持', 'inferred': '包含推断', 'uncertain': '待核对'}[step['status']]
+            span = timestamp + (' · 单帧观察（操作起止未知）' if step.get('time_kind') == 'point' else '–' + clock(step['end']))
             lines += [f'### {step_number}. {safe(step["title"])}', '',
-                      f'{timestamp}–{clock(step["end"])} · {label}', '']
+                      f'{span} · {label}', '']
             if detailed:
                 lines += ['开始状态：' + safe(step['state']), '']
             lines += [f'{i}. {safe(action)}' for i, action in enumerate(step['actions'], 1)] + ['']

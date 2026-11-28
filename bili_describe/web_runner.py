@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from .download import download_video
+from .download_cache import DownloadCache
 from .export import package_result
 from .media import probe
 from .pipeline import run_video
@@ -23,9 +23,16 @@ def execute_job(queue: TaskQueue, id: str, settings: Settings):
             title=str(info.get('title') or '').strip()
             if title:
                 queue.update(id,title=title[:180])
-        video=download_video(options['url'],root/'input',settings.upload_bytes,settings.max_seconds,on_metadata=metadata)
+        cache=DownloadCache(settings.root,settings.download_cache_hours)
+        cache.cleanup(queue)
+        with cache.acquire(options['url'],settings.upload_bytes,settings.max_seconds,on_metadata=metadata,queue=queue) as video:
+            process_video(video,queue,id,settings,options,root)
     else:
         video=root/'input'/options['filename']
+        process_video(video,queue,id,settings,options,root)
+
+
+def process_video(video,queue,id,settings,options,root):
     queue.update(id,phase='checking')
     info=probe(video)
     if info['duration']>settings.max_seconds or info['width']>3840 or info['height']>2160:

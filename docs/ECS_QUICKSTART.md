@@ -22,6 +22,7 @@ WEB_ADMIN_PASSWORD_HASH=填入管理员口令哈希
 WEB_SECURE_COOKIE=0
 WEB_TRUST_PROXY=1
 WEB_ALLOW_UPLOAD=0
+WEB_DOWNLOAD_CACHE_HOURS=24
 ```
 
 百炼 `DASHSCOPE_API_KEY` 等由现有服务器环境或这份私有 `.env` 提供，不写进代码，不发送到前端。HTTP阶段 Cookie Secure=0；Nginx配置好HTTPS后改成1并重启Web。
@@ -44,6 +45,8 @@ cd /home/visn/apps/video-describe
 
 常驻运行可以用systemd。`deploy/`的服务模板默认是专用用户和 `/opt` 路径，**不能原样套在当前 `/home/visn` 安装上**：管理员应修改 User/Group、WorkingDirectory、EnvironmentFile、ExecStart与ReadWritePaths，并让ProtectHome允许读取当前项目。私有读写目录仅开放 `web-data`。两服务不能各自配置不同的WEB_DATA_DIR。
 
+更新到0.3.3后重启Web与worker。源视频下载缓存24小时，命中不续期；worker每分钟检查到期文件，执行中保护到读完再删。报告与ZIP默认保留72小时。worker停止期间不会自动清理，恢复后继续。
+
 ## Nginx接入
 
 上游：`http://127.0.0.1:8000`。代理 `/` 即可，无需为处理视频建立长连接。上传上限默认256MB，Nginx `client_max_body_size 256m`。保留Cookie、Host，并覆盖 `X-Forwarded-For`、`X-Forwarded-Proto`；后端8000不要对公网开放。域名/HTTPS由服务器管理员配置。
@@ -61,7 +64,7 @@ curl --fail http://127.0.0.1:8000/readyz
 
 - `GET /healthz`：Web/数据库健康，包含 `worker_alive`。
 - `GET /readyz`：worker30秒内心跳在线返回200，否则503。
-- `POST /api/upload`：上传原始视频body，文件名/软件/配音选项由查询参数提交；前端已经实现。
+- `POST /api/upload`：默认关闭，返回403；当前前端不显示上传入口。
 - `POST /api/tasks`：提交单条B站链接JSON。
 - 提交成功返回HTTP202和 `{ "id": "任务ID", "state": "queued" }`。
 - `GET /api/tasks/<id>`：登录后查询 `state`、`phase`、`error`、可浏览文档列表。页面每3秒轮询，无伪造的百分比。

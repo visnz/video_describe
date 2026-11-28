@@ -23,6 +23,7 @@ class Settings:
     trust_proxy: bool = False
     min_free_bytes: int = 512 * 1024**2
     allow_upload: bool = False
+    download_cache_hours: int = 24
 
     @classmethod
     def from_env(cls):
@@ -48,4 +49,5 @@ class Settings:
             secure_cookie=os.environ.get('WEB_SECURE_COOKIE')=='1',
             trust_proxy=os.environ.get('WEB_TRUST_PROXY')=='1',
             min_free_bytes=int(os.environ.get('WEB_MIN_FREE_MB','512'))*1024**2,
-            allow_upload=os.environ.get('WEB_ALLOW_UPLOAD','0')=='1')
+            allow_upload=os.environ.get('WEB_ALLOW_UPLOAD','0')=='1',
+            download_cache_hours=int(os.environ.get('WEB_DOWNLOAD_CACHE_HOURS','24')))

@@ -10,6 +10,7 @@ import time
 from .pipeline import redact_error
 from .web_config import Settings
 from .web_queue import TaskQueue, worker_lock
+from .download_cache import DownloadCache
 
 
 def terminate_tree(process):
@@ -88,10 +89,15 @@ class Worker:
     def run(self,once=False):
         with worker_lock(self.settings.root):
             self.queue.recover()
+            cache=DownloadCache(self.settings.root,self.settings.download_cache_hours)
+            cleaned_at=0
             try:
                 while not self.stop.is_set():
                     self.queue.setting('heartbeat',time.time())
                     self.queue.cleanup(self.settings.retention_hours)
+                    if time.monotonic()-cleaned_at >= 60:
+                        cache.cleanup(self.queue)
+                        cleaned_at=time.monotonic()
                     try:
                         # An orphan task child from an abruptly killed worker can still be alive.
                         # Wait for its kernel execution lock rather than starting parallel work.
