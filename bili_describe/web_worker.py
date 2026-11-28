@@ -62,7 +62,8 @@ class Worker:
                         raise ValueError('任务占用空间超过服务器限制。')
                     self.stop.wait(1)
                 if process.returncode:
-                    raise RuntimeError('处理失败；请核对视频/模型权限。管理员可在服务器查看脱敏日志。')
+                    error=self.queue.get(id)['error']
+                    raise RuntimeError(error or '处理失败；管理员可在服务器查看脱敏日志。')
             finally:
                 terminate_tree(process)
 
@@ -81,7 +82,7 @@ class Worker:
         except InterruptedError as exc:
             self.queue.update(id,state='cancelled',phase='',error=redact_error(exc))
         except Exception as exc:
-            self.queue.update(id,state='failed',phase='',error=redact_error(exc))
+            self.queue.update(id,state='failed',error=redact_error(exc))
         return True
 
     def run(self,once=False):

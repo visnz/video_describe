@@ -18,10 +18,8 @@ server {
         include /etc/nginx/snippets/video-describe-proxy.conf;
     }
     location = /api/upload {
-        limit_req zone=video_submit burst=2 nodelay;
-        proxy_request_buffering off;
-        proxy_pass http://127.0.0.1:8000;
-        include /etc/nginx/snippets/video-describe-proxy.conf;
+        # Uploads disabled: reject at the edge before buffering any video body.
+        return 403;
     }
     location = /api/tasks {
         limit_req zone=video_submit burst=3 nodelay;

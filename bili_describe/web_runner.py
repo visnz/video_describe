@@ -19,7 +19,11 @@ def execute_job(queue: TaskQueue, id: str, settings: Settings):
     root=queue.task_dir(id)
     if options['kind']=='url':
         queue.update(id,phase='downloading')
-        video=download_video(options['url'],root/'input',settings.upload_bytes,settings.max_seconds)
+        def metadata(info):
+            title=str(info.get('title') or '').strip()
+            if title:
+                queue.update(id,title=title[:180])
+        video=download_video(options['url'],root/'input',settings.upload_bytes,settings.max_seconds,on_metadata=metadata)
     else:
         video=root/'input'/options['filename']
     queue.update(id,phase='checking')
@@ -43,5 +47,10 @@ if __name__=='__main__':
         with worker_lock(settings.root,'execution.lock'):
             execute_job(TaskQueue(settings.root),sys.argv[1],settings)
     except Exception as exc:
+        queue=TaskQueue(settings.root)
+        from .util import write_json
+        phase=(queue.get(sys.argv[1]) or {}).get('phase','')
+        write_json(queue.task_dir(sys.argv[1])/'failure.json',{'error':redact_error(exc)[:1000],'phase':phase})
+        queue.update(sys.argv[1],error=redact_error(exc)[:1000])
         print(redact_error(exc),file=sys.stderr)
         raise SystemExit(1)

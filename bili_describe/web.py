@@ -1,7 +1,8 @@
 """Authenticated thin Web API. Video work belongs to the independent worker."""
 from __future__ import annotations
 
-import hashlib
+import json
+import ipaddress
 import html
 import hmac
 import re
@@ -188,7 +189,15 @@ def create_app(settings: Settings | None = None):
 
     @app.get('/')
     def index():
-        return render_template('index.html',max_mb=settings.upload_bytes//1024**2,max_minutes=settings.max_seconds//60)
+        return render_template('index.html',max_mb=settings.upload_bytes//1024**2,max_minutes=settings.max_seconds//60,
+                               allow_upload=settings.allow_upload)
+
+    def submit_ip():
+        # Only ProxyFix (when explicitly enabled for a trusted proxy) may override the peer.
+        try:
+            return str(ipaddress.ip_address(request.remote_addr or ''))
+        except ValueError:
+            return ''
 
     def allowed(id):
         row=queue.get(id)
@@ -203,6 +212,18 @@ def create_app(settings: Settings | None = None):
             raise ValueError('软件类型或配音选项无效。')
         return {'software':software,'voice':voice}
 
+    def failure(row):
+        # Preserve the child's precise failure even if a parent process only saw an exit code.
+        if row['state']=='failed':
+            path=queue.task_dir(row['id'])/'failure.json'
+            if path.is_file():
+                try:
+                    detail=json.loads(path.read_text(encoding='utf-8'))
+                    return str(detail.get('error',row['error']))[:1000],str(detail.get('phase',row['phase']))
+                except (ValueError,OSError):
+                    pass
+        return row['error'],row['phase']
+
     @app.get('/api/tasks')
     def tasks():
         rows=queue.rows()
@@ -214,7 +235,10 @@ def create_app(settings: Settings | None = None):
             item={k:row[k] for k in ('id','state','phase','created','updated')}
             item.update(title=row['title'] if own else '其他人的任务',own=bool(own),position=positions.get(row['id']))
             if own:
-                item['error']=row['error']
+                item['error'],item['phase']=failure(row)
+            if session.get('admin'):
+                item['submitted_ip']=row['submitted_ip'] or '未记录（旧任务）'
+                item['source_url']=json.loads(row['options']).get('url','')
             result.append(item)
         return jsonify(tasks=result,paused=queue.setting('paused')=='1',worker_alive=worker_alive())
 
@@ -222,6 +246,9 @@ def create_app(settings: Settings | None = None):
     def task(id):
         row=allowed(id)
         result={k:row[k] for k in ('id','title','state','phase','error','created','updated')}
+        result['error'],result['phase']=failure(row)
+        if session.get('admin'):
+            result['submitted_ip']=row['submitted_ip'] or '未记录（旧任务）'
         root=queue.task_dir(id)/'result'
         result['documents']=sorted(p.name for p in root.glob('*.md') if p.name in DOCUMENTS) if row['state']=='completed' else []
         return jsonify(result)
@@ -234,13 +261,16 @@ def create_app(settings: Settings | None = None):
                 raise ValueError('提交格式无效。')
             choice=options(data)
             url=validate_bilibili_url(data.get('url',''))
-            id=queue.reserve(session['owner'],'B站视频',dict(choice,kind='url',url=url))
+            reference=urllib.parse.urlsplit(url).path.rstrip('/').split('/')[-1]
+            id=queue.reserve(session['owner'],f'B站 · {reference}（待读取标题）',dict(choice,kind='url',url=url),submitted_ip=submit_ip())
             return jsonify(id=id,state='queued'),202
         except (ValueError,QueueFull) as exc:
             return jsonify(error=str(exc)),429 if isinstance(exc,QueueFull) else 400
 
     @app.post('/api/upload')
     def upload():
+        if not settings.allow_upload:
+            return jsonify(error='视频上传暂时关闭，请使用 B站视频链接。'),403
         id=None
         try:
             choice=options({'software':request.args.get('software','blender'),'voice':request.args.get('voice','true')=='true'})
@@ -253,7 +283,7 @@ def create_app(settings: Settings | None = None):
             if shutil.disk_usage(settings.root).free<request.content_length+settings.min_free_bytes:
                 raise ValueError('服务器剩余空间不足，请联系管理员。')
             filename='source'+extension
-            id=queue.reserve(session['owner'],name,dict(choice,kind='upload',filename=filename),uploading=True)
+            id=queue.reserve(session['owner'],name,dict(choice,kind='upload',filename=filename),uploading=True,submitted_ip=submit_ip())
             root=queue.task_dir(id)/'input'
             root.mkdir()
             total=0

@@ -21,6 +21,7 @@ WEB_PASSWORD_HASH=填入朋友口令哈希
 WEB_ADMIN_PASSWORD_HASH=填入管理员口令哈希
 WEB_SECURE_COOKIE=0
 WEB_TRUST_PROXY=1
+WEB_ALLOW_UPLOAD=0
 ```
 
 百炼 `DASHSCOPE_API_KEY` 等由现有服务器环境或这份私有 `.env` 提供，不写进代码，不发送到前端。HTTP阶段 Cookie Secure=0；Nginx配置好HTTPS后改成1并重启Web。
@@ -46,6 +47,8 @@ cd /home/visn/apps/video-describe
 ## Nginx接入
 
 上游：`http://127.0.0.1:8000`。代理 `/` 即可，无需为处理视频建立长连接。上传上限默认256MB，Nginx `client_max_body_size 256m`。保留Cookie、Host，并覆盖 `X-Forwarded-For`、`X-Forwarded-Proto`；后端8000不要对公网开放。域名/HTTPS由服务器管理员配置。
+
+视频上传当前关闭。Nginx增加 `location = /api/upload { return 403; }` 可在读取大请求体之前直接拒绝；不要只隐藏前端按钮。其他链接提交与报告查询仍照常代理。
 
 `WEB_DATA_DIR`不能作为Nginx的root/alias。报告、图片和ZIP必须经Python鉴权路由访问。
 

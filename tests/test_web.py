@@ -96,6 +96,7 @@ class QueueTests(unittest.TestCase):
 @unittest.skipUnless(WEB,'Install .[web] to run Web integration tests')
 class WebTests(unittest.TestCase):
     def setup_app(self,root,**kwargs):
+        kwargs.setdefault('allow_upload',True)
         self.settings=Settings(root,password_hash=generate_password_hash('synthetic-friend-password',method='pbkdf2:sha256:1000'),
             admin_hash=generate_password_hash('synthetic-admin-password',method='pbkdf2:sha256:1000'),
             secret_key='synthetic-only-signing-key-for-tests',min_free_bytes=0,**kwargs)
@@ -129,6 +130,81 @@ class WebTests(unittest.TestCase):
             self.assertEqual(admin.post('/api/admin/queue',headers=admin_headers,json={'paused':True}).status_code,200)
             self.assertTrue(admin.get('/api/tasks').json['paused'])
             self.assertEqual(admin.get('/api/tasks/'+id).status_code,200)
+
+    def test_upload_disabled_in_page_and_api(self):
+        with temporary() as folder:
+            client=self.setup_app(Path(folder),allow_upload=False)
+            headers=self.login(client)
+            page=client.get('/').text
+            self.assertNotIn('id="upload-tab"',page)
+            self.assertNotIn('id="video"',page)
+            self.assertIn('data-allow-upload="0"',page)
+            result=client.post('/api/upload?filename=video.mp4',data=b'synthetic',headers=headers)
+            self.assertEqual(result.status_code,403)
+            self.assertEqual(self.app.extensions['task_queue'].rows(),[])
+
+    def test_submit_ip_ignores_spoofed_forwarded_header_and_admin_only(self):
+        with temporary() as folder:
+            client=self.setup_app(Path(folder))
+            headers=self.login(client)
+            response=client.post('/api/tasks',headers={**headers,'X-Forwarded-For':'203.0.113.99'},
+                json={'url':'https://www.bilibili.com/video/BV1test'})
+            id=response.json['id']
+            queue=self.app.extensions['task_queue']
+            self.assertEqual(queue.get(id)['submitted_ip'],'127.0.0.1')
+            queue.update(id,title='真实视频标题')
+            ordinary=client.get('/api/tasks').json['tasks'][0]
+            self.assertNotIn('submitted_ip',ordinary)
+            admin=self.app.test_client()
+            self.login(admin,admin=True)
+            detail=admin.get('/api/tasks').json['tasks'][0]
+            self.assertEqual(detail['submitted_ip'],'127.0.0.1')
+            self.assertEqual(detail['title'],'真实视频标题')
+            self.assertIn('BV1test',detail['source_url'])
+
+    def test_trusted_proxy_ip_and_old_tasks_unknown(self):
+        with temporary() as folder:
+            client=self.setup_app(Path(folder),trust_proxy=True)
+            headers=self.login(client)
+            r=client.post('/api/tasks',headers={**headers,'X-Forwarded-For':'203.0.113.42'},
+                          json={'url':'https://www.bilibili.com/video/BV1test'})
+            queue=self.app.extensions['task_queue']
+            self.assertEqual(queue.get(r.json['id'])['submitted_ip'],'203.0.113.42')
+            old=queue.reserve('old','old video',{})
+            admin=self.app.test_client()
+            self.login(admin,admin=True)
+            self.assertEqual(admin.get('/api/tasks/'+old).json['submitted_ip'],'未记录（旧任务）')
+
+    def test_child_error_and_phase_survive_generic_parent_failure(self):
+        with temporary() as folder:
+            client=self.setup_app(Path(folder))
+            headers=self.login(client)
+            r=client.post('/api/tasks',headers=headers,json={'url':'https://www.bilibili.com/video/BV1test'})
+            id=r.json['id']
+            queue=self.app.extensions['task_queue']
+            queue.update(id,state='failed',phase='',error='generic failure')
+            write_json(queue.task_dir(id)/'failure.json',{'error':'B站下载失败（HTTP 403）','phase':'downloading'})
+            row=client.get('/api/tasks/'+id).json
+            self.assertEqual(row['error'],'B站下载失败（HTTP 403）')
+            self.assertEqual(row['phase'],'downloading')
+
+    @unittest.skipUnless(importlib.util.find_spec('yt_dlp'),'yt-dlp not installed')
+    def test_single_download_limit_is_success_not_failure(self):
+        import yt_dlp
+        from bili_describe.download import download_video
+        with temporary() as folder:
+            directory=Path(folder)/'input'
+            captured=[]
+            def complete_then_stop(info,download):
+                (directory/'source.mp4').write_bytes(b'synthetic finished video')
+                raise yt_dlp.utils.MaxDownloadsReached()
+            with patch('yt_dlp.YoutubeDL') as cls:
+                downloader=cls.return_value.__enter__.return_value
+                downloader.extract_info.return_value={'title':'真实标题','duration':12}
+                downloader.process_ie_result.side_effect=complete_then_stop
+                result=download_video('https://www.bilibili.com/video/BV1test',directory,1024,60,on_metadata=captured.append)
+            self.assertEqual(result.name,'source.mp4')
+            self.assertEqual(captured[0]['title'],'真实标题')
 
     def test_upload_is_private_queued_and_size_limited(self):
         with temporary() as folder:

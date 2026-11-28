@@ -46,7 +46,7 @@ def resolve_short_url(url):
     raise ValueError('B站短链接跳转次数过多。')
 
 
-def download_video(url: str, directory: Path, max_bytes: int, max_seconds: int) -> Path:
+def download_video(url: str, directory: Path, max_bytes: int, max_seconds: int, on_metadata=None) -> Path:
     try:
         import yt_dlp
     except ImportError:
@@ -78,14 +78,26 @@ def download_video(url: str, directory: Path, max_bytes: int, max_seconds: int) 
             metadata=downloader.extract_info(url,download=False)
             if not metadata or metadata.get('_type') in ('playlist','multi_video'):
                 raise ValueError('请使用单条视频或指定分P链接；不下载整套合集。')
+            if on_metadata:
+                on_metadata(metadata)
             duration=metadata.get('duration')
             if duration and duration>max_seconds:
                 raise ValueError('视频时长超过服务器限制。')
             downloader.process_ie_result(metadata,download=True)
+    except yt_dlp.utils.MaxDownloadsReached:
+        # yt-dlp raises this after successfully downloading the allowed single video.
+        # Validate the actual final file below; .part files never count as completion.
+        pass
     except ValueError:
         raise
-    except Exception:
-        raise ValueError('B站下载失败，可能需要登录或受到平台限制；可下载后上传视频。') from None
+    except Exception as exc:
+        from .pipeline import redact_error
+        from .util import write_json
+        detail=re.sub(r'https?://\S+','[URL]',redact_error(exc))
+        write_json(directory/'download-error.json',{'type':type(exc).__name__,'error':detail})
+        code=re.search(r'HTTP (?:Error )?(\d{3})',detail,re.I)
+        reason=f'HTTP {code[1]}' if code else ('网络超时或连接异常' if re.search('timeout|timed out|connection',detail,re.I) else '下载器错误')
+        raise ValueError(f'B站下载失败（{reason}）；请由管理员检查平台访问权限和下载日志。') from None
     from .media import VIDEO_EXTENSIONS
     videos=[p for p in directory.iterdir() if p.suffix.lower() in VIDEO_EXTENSIONS and p.is_file()]
     if len(videos)!=1 or videos[0].stat().st_size>max_bytes:

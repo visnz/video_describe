@@ -34,6 +34,9 @@ class TaskQueue:
                 cancel_requested INTEGER NOT NULL DEFAULT 0);
               CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             ''')
+            columns={row['name'] for row in db.execute('PRAGMA table_info(tasks)')}
+            if 'submitted_ip' not in columns:
+                db.execute("ALTER TABLE tasks ADD COLUMN submitted_ip TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def connect(self):
@@ -54,7 +57,7 @@ class TaskQueue:
             raise ValueError('任务路径不安全。')
         return path
 
-    def reserve(self, owner, title, options, uploading=False):
+    def reserve(self, owner, title, options, uploading=False, submitted_ip=''):
         now, id = time.time(), uuid.uuid4().hex
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -62,8 +65,8 @@ class TaskQueue:
             if len(active) >= self.max_pending or sum(x['owner'] == owner for x in active) >= self.per_owner:
                 raise QueueFull('队列已满，请等当前任务完成后再提交。')
             self.task_dir(id).mkdir(parents=True,exist_ok=True)
-            db.execute('INSERT INTO tasks(id,owner,title,state,options,created,updated) VALUES(?,?,?,?,?,?,?)',
-                       (id, owner, title[:180], 'uploading' if uploading else 'queued', json.dumps(options), now, now))
+            db.execute('INSERT INTO tasks(id,owner,title,state,options,created,updated,submitted_ip) VALUES(?,?,?,?,?,?,?,?)',
+                       (id, owner, title[:180], 'uploading' if uploading else 'queued', json.dumps(options), now, now,submitted_ip))
         return id
 
     def get(self, id):
@@ -76,7 +79,7 @@ class TaskQueue:
             return [dict(x) for x in db.execute('SELECT * FROM tasks ORDER BY seq DESC LIMIT 100')]
 
     def update(self, id, **fields):
-        if set(fields) - {'state','phase','error','cancel_requested'}:
+        if set(fields) - {'state','phase','error','cancel_requested','title'}:
             raise ValueError('不允许修改该任务字段。')
         fields['updated'] = time.time()
         with self.connect() as db:
@@ -133,7 +136,7 @@ class TaskQueue:
             if target.exists() and not target.is_symlink() and target.resolve().parent == (self.root/'tasks').resolve():
                 shutil.rmtree(target)
             with self.connect() as db:
-                db.execute("UPDATE tasks SET state='expired',title='结果已过期',options='{}',error='',updated=? WHERE id=?", (time.time(),row['id']))
+                db.execute("UPDATE tasks SET state='expired',title='结果已过期',options='{}',error='',submitted_ip='',updated=? WHERE id=?", (time.time(),row['id']))
 
 
 @contextmanager
