@@ -31,6 +31,7 @@ class LocalLauncherTests(unittest.TestCase):
                      patch('subprocess.run') as stop,patch('subprocess.Popen') as start:
                     with self.assertRaisesRegex(RuntimeError,'does not belong'):restart_local.main()
                     stop.assert_not_called();start.assert_not_called()
+                os.chdir(original)
         finally:os.chdir(original);sys.path[:]=search
 
     def test_running_video_blocks_restart(self):
@@ -41,4 +42,5 @@ class LocalLauncherTests(unittest.TestCase):
                 with patch.object(restart_local,'ROOT',root),patch('subprocess.run') as stop,patch('subprocess.Popen') as start:
                     with self.assertRaisesRegex(RuntimeError,'video is running'):restart_local.main()
                     stop.assert_not_called();start.assert_not_called()
+                os.chdir(original)
         finally:os.chdir(original);sys.path[:]=search
