@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -19,11 +20,12 @@ class QueueFull(ValueError):
 
 
 class TaskQueue:
-    def __init__(self, root: Path, max_pending=10, per_owner=3):
+    def __init__(self, root: Path, max_pending=10, per_owner=1, daily_limit=0, global_daily_limit=0):
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.db = self.root / 'queue.sqlite3'
         self.max_pending, self.per_owner = max_pending, per_owner
+        self.daily_limit, self.global_daily_limit = daily_limit, global_daily_limit
         with self.connect() as db:
             db.executescript('''
               CREATE TABLE IF NOT EXISTS tasks (
@@ -33,10 +35,38 @@ class TaskQueue:
                 created REAL NOT NULL, updated REAL NOT NULL, error TEXT NOT NULL DEFAULT '',
                 cancel_requested INTEGER NOT NULL DEFAULT 0);
               CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY, label TEXT UNIQUE NOT NULL, code_digest TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+                daily_limit INTEGER NOT NULL DEFAULT 2, created REAL NOT NULL);
             ''')
             columns={row['name'] for row in db.execute('PRAGMA table_info(tasks)')}
             if 'submitted_ip' not in columns:
                 db.execute("ALTER TABLE tasks ADD COLUMN submitted_ip TEXT NOT NULL DEFAULT ''")
+            for name, kind in {'user_label':"TEXT NOT NULL DEFAULT ''", 'started_at':'REAL',
+                               'finished_at':'REAL', 'outcome':"TEXT NOT NULL DEFAULT ''",
+                               'usage_calls':'INTEGER NOT NULL DEFAULT 0', 'usage_tokens':'INTEGER NOT NULL DEFAULT 0'}.items():
+                if name not in columns:
+                    db.execute(f'ALTER TABLE tasks ADD COLUMN {name} {kind}')
+
+    @staticmethod
+    def day_start(now=None):
+        local=datetime.fromtimestamp(now if now is not None else time.time(),timezone(timedelta(hours=8)))
+        return local.replace(hour=0,minute=0,second=0,microsecond=0).timestamp()
+
+    def quota(self, owner, db=None):
+        if db is None:
+            with self.connect() as connection:
+                return self.quota(owner,connection)
+        account=db.execute('SELECT * FROM users WHERE id=?',(owner,)).fetchone()
+        limit=account['daily_limit'] if account else self.daily_limit
+        cutoff=self.day_start()
+        used=db.execute('SELECT COUNT(*) FROM tasks WHERE owner=? AND started_at>=?',(owner,cutoff)).fetchone()[0]
+        reserved=db.execute("SELECT COUNT(*) FROM tasks WHERE owner=? AND state IN ('queued','uploading') AND started_at IS NULL",(owner,)).fetchone()[0]
+        total=db.execute('SELECT COUNT(*) FROM tasks WHERE started_at>=?',(cutoff,)).fetchone()[0]
+        held=db.execute("SELECT COUNT(*) FROM tasks WHERE state IN ('queued','uploading') AND started_at IS NULL").fetchone()[0]
+        return dict(limit=limit,used=used,reserved=reserved,global_limit=self.global_daily_limit,
+                    global_used=total,global_reserved=held,timezone='UTC+08:00',enabled=bool(account['enabled']) if account else True)
 
     @contextmanager
     def connect(self):
@@ -61,12 +91,20 @@ class TaskQueue:
         now, id = time.time(), uuid.uuid4().hex
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            quota=self.quota(owner,db)
+            if not quota['enabled']:
+                raise QueueFull('此用户代码已停用。')
+            if quota['limit'] and quota['used']+quota['reserved']>=quota['limit']:
+                raise QueueFull('今日额度已用完或被排队任务预留，次日北京时间00:00恢复。')
+            if quota['global_limit'] and quota['global_used']+quota['global_reserved']>=quota['global_limit']:
+                raise QueueFull('网站今日处理额度已满，请明天再来。')
             active = db.execute("SELECT owner FROM tasks WHERE state IN ('uploading','queued','running')").fetchall()
             if len(active) >= self.max_pending or sum(x['owner'] == owner for x in active) >= self.per_owner:
                 raise QueueFull('队列已满，请等当前任务完成后再提交。')
             self.task_dir(id).mkdir(parents=True,exist_ok=True)
-            db.execute('INSERT INTO tasks(id,owner,title,state,options,created,updated,submitted_ip) VALUES(?,?,?,?,?,?,?,?)',
-                       (id, owner, title[:180], 'uploading' if uploading else 'queued', json.dumps(options), now, now,submitted_ip))
+            user=db.execute('SELECT label FROM users WHERE id=?',(owner,)).fetchone()
+            db.execute('INSERT INTO tasks(id,owner,title,state,options,created,updated,submitted_ip,user_label) VALUES(?,?,?,?,?,?,?,?,?)',
+                       (id, owner, title[:180], 'uploading' if uploading else 'queued', json.dumps(options), now, now,'',user['label'] if user else '旧会话-'+owner[:6]))
         return id
 
     def get(self, id):
@@ -79,15 +117,30 @@ class TaskQueue:
             return [dict(x) for x in db.execute('SELECT * FROM tasks ORDER BY seq DESC LIMIT 100')]
 
     def update(self, id, **fields):
-        if set(fields) - {'state','phase','error','cancel_requested','title'}:
+        if set(fields) - {'state','phase','error','cancel_requested','title','usage_calls','usage_tokens'}:
             raise ValueError('不允许修改该任务字段。')
         fields['updated'] = time.time()
+        if fields.get('state') in ('completed','failed','cancelled'):
+            fields.update(finished_at=time.time(),outcome=fields['state'])
         with self.connect() as db:
             db.execute('UPDATE tasks SET ' + ','.join(f'{k}=?' for k in fields) + ' WHERE id=?', [*fields.values(), id])
 
     def ready(self, id):
         with self.connect() as db:
             db.execute("UPDATE tasks SET state='queued', updated=? WHERE id=? AND state='uploading'", (time.time(),id))
+
+    def begin_execution(self, id):
+        # Also guards a fresh runner launched by an older still-running worker.
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute('SELECT * FROM tasks WHERE id=?',(id,)).fetchone()
+            if not row:raise ValueError('任务不存在。')
+            q=self.quota(row['owner'],db)
+            if not q['enabled']:raise QueueFull('此用户代码已停用。')
+            if row['started_at'] is None:
+                if (q['limit'] and q['used']>=q['limit']) or (q['global_limit'] and q['global_used']>=q['global_limit']):
+                    raise QueueFull('今日处理额度已用完。')
+                db.execute('UPDATE tasks SET started_at=? WHERE id=?',(time.time(),id))
 
     def setting(self, key, value=None):
         with self.connect() as db:
@@ -107,36 +160,59 @@ class TaskQueue:
                 return None
             row = db.execute("SELECT * FROM tasks WHERE state='queued' ORDER BY seq LIMIT 1").fetchone()
             if row:
-                db.execute("UPDATE tasks SET state='running',phase='starting',updated=? WHERE id=?", (time.time(),row['id']))
+                quota=self.quota(row['owner'],db)
+                if row['started_at'] is None and ((quota['limit'] and quota['used']>=quota['limit']) or (quota['global_limit'] and quota['global_used']>=quota['global_limit'])):
+                    db.execute("UPDATE tasks SET state='cancelled',outcome='cancelled',error='开始处理前额度已调整或用完。',finished_at=?,updated=? WHERE id=?",(time.time(),time.time(),row['id']))
+                    return None
+                user=db.execute('SELECT enabled FROM users WHERE id=?',(row['owner'],)).fetchone()
+                if user and not user['enabled']:
+                    db.execute("UPDATE tasks SET state='cancelled',outcome='cancelled',finished_at=?,updated=? WHERE id=?",(time.time(),time.time(),row['id']))
+                    return None
+                db.execute("UPDATE tasks SET state='running',phase='starting',started_at=COALESCE(started_at,?),updated=? WHERE id=?", (time.time(),time.time(),row['id']))
             return dict(row) if row else None
 
     def cancel(self, id):
         with self.connect() as db:
             db.execute("UPDATE tasks SET state=CASE WHEN state IN ('queued','uploading') THEN 'cancelled' ELSE state END,"
+                       "outcome=CASE WHEN state IN ('queued','uploading') THEN 'cancelled' ELSE outcome END,"
+                       "finished_at=CASE WHEN state IN ('queued','uploading') THEN ? ELSE finished_at END,"
                        "cancel_requested=1,updated=? WHERE id=? AND state NOT IN ('completed','failed','cancelled','expired')",
-                       (time.time(),id))
+                       (time.time(),time.time(),id))
 
     def recover(self):
         # Never automatically replay a possibly billed interrupted request.
         with self.connect() as db:
-            db.execute("UPDATE tasks SET state='failed',error='worker 中断；不会自动重试可能已计费的请求。',updated=? WHERE state='running'", (time.time(),))
+            db.execute("UPDATE tasks SET state='failed',outcome='failed',finished_at=?,error='worker 中断；不会自动重试可能已计费的请求。',updated=? WHERE state='running'", (time.time(),time.time()))
 
-    def cleanup(self, retention_hours=72):
+    def cleanup(self, retention_hours=24):
         cutoff = time.time() - retention_hours * 3600
         with self.connect() as db:
-            rows=[dict(x) for x in db.execute("SELECT * FROM tasks WHERE (state IN ('completed','failed','cancelled') AND updated<?) OR (state='uploading' AND updated<?)",
+            rows=[dict(x) for x in db.execute("SELECT * FROM tasks WHERE (state IN ('completed','failed','cancelled') AND COALESCE(finished_at,updated)<?) OR (state='uploading' AND updated<?)",
                                              (cutoff,time.time()-3600))]
         for row in rows:
             stale_upload = row['state'] == 'uploading' and row['updated'] < time.time() - 3600
-            expired = row['state'] in TERMINAL[:-1] and row['updated'] < cutoff
+            expired = row['state'] in TERMINAL[:-1] and (row['finished_at'] or row['updated']) < cutoff
             if not (stale_upload or expired):
                 continue
+            self.archive_usage(row['id'])
             target = self.task_dir(row['id'])
             # Verified absolute task directory; never traverse an external symlink.
             if target.exists() and not target.is_symlink() and target.resolve().parent == (self.root/'tasks').resolve():
                 shutil.rmtree(target)
             with self.connect() as db:
-                db.execute("UPDATE tasks SET state='expired',title='结果已过期',options='{}',error='',submitted_ip='',updated=? WHERE id=?", (time.time(),row['id']))
+                db.execute("UPDATE tasks SET state='expired',outcome=CASE WHEN outcome='' THEN state ELSE outcome END,submitted_ip='',updated=? WHERE id=?", (time.time(),row['id']))
+
+    def archive_usage(self, id):
+        calls=tokens=0
+        for file in self.task_dir(id).glob('analysis/*/usage.jsonl'):
+            for line in file.read_text(encoding='utf-8').splitlines():
+                try:
+                    usage=json.loads(line).get('usage',{})
+                    calls+=1
+                    tokens+=sum(int(r.get('total_tokens') or 0) for r in (usage if isinstance(usage,list) else [usage]))
+                except (ValueError,TypeError):pass
+        if calls:
+            self.update(id,usage_calls=calls,usage_tokens=tokens)
 
 
 @contextmanager

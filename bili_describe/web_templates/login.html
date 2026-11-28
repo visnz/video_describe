@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% block body %}
 <section class="login"><div class="eyebrow">PRIVATE WORKSPACE</div><h1>让视频，成为<br>可以跟做的教程。</h1>
-<p class="muted">这是一个供朋友使用的私人空间，请输入访问口令。</p><p class="small muted">提交任务会记录来源 IP 和视频信息，仅供管理员管理队列；记录随任务到期清理。</p>
+<p class="muted">这是一个供朋友使用的私人空间，请输入完整用户代码。</p><p class="small muted">视频、报告、截图和 ZIP 仅保留一天，到期自动清理，请及时下载。使用记录按用户编号保留，不展示 IP；完整用户代码是密码，请勿公开。</p>
 <form method="post"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
-<label for="password">访问口令</label><input id="password" name="password" type="password" maxlength="256" autocomplete="current-password" required autofocus>
+<label for="password">用户代码 / 管理员口令</label><input id="password" name="password" type="password" maxlength="256" autocomplete="current-password" required autofocus>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}<button type="submit">进入空间 <span>→</span></button></form></section>
 {% endblock %}

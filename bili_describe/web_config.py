@@ -16,14 +16,17 @@ class Settings:
     max_seconds: int = 1800
     task_timeout: int = 7200
     max_pending: int = 10
-    per_owner: int = 3
+    per_owner: int = 1
     max_calls: int = 120
-    retention_hours: int = 72
+    retention_hours: int = 24
     secure_cookie: bool = False
     trust_proxy: bool = False
     min_free_bytes: int = 512 * 1024**2
     allow_upload: bool = False
     download_cache_hours: int = 24
+    allow_shared_password: bool = False
+    daily_limit: int = 2
+    global_daily_limit: int = 10
 
     @classmethod
     def from_env(cls):
@@ -43,11 +46,14 @@ class Settings:
             max_seconds=int(os.environ.get('WEB_MAX_VIDEO_SECONDS','1800')),
             task_timeout=int(os.environ.get('WEB_TASK_TIMEOUT','7200')),
             max_pending=int(os.environ.get('WEB_MAX_PENDING','10')),
-            per_owner=int(os.environ.get('WEB_MAX_PER_SESSION','3')),
+            per_owner=int(os.environ.get('WEB_MAX_PER_SESSION','1')),
             max_calls=int(os.environ.get('WEB_MAX_CALLS','120')),
-            retention_hours=int(os.environ.get('WEB_RETENTION_HOURS','72')),
+            retention_hours=int(os.environ.get('WEB_RETENTION_HOURS','24')),
             secure_cookie=os.environ.get('WEB_SECURE_COOKIE')=='1',
             trust_proxy=os.environ.get('WEB_TRUST_PROXY')=='1',
             min_free_bytes=int(os.environ.get('WEB_MIN_FREE_MB','512'))*1024**2,
             allow_upload=os.environ.get('WEB_ALLOW_UPLOAD','0')=='1',
-            download_cache_hours=int(os.environ.get('WEB_DOWNLOAD_CACHE_HOURS','24')))
+            download_cache_hours=int(os.environ.get('WEB_DOWNLOAD_CACHE_HOURS','24')),
+            allow_shared_password=os.environ.get('WEB_ALLOW_SHARED_PASSWORD','0')=='1',
+            daily_limit=int(os.environ.get('WEB_USER_DAILY_LIMIT','2')),
+            global_daily_limit=int(os.environ.get('WEB_GLOBAL_DAILY_LIMIT','10')))

@@ -31,6 +31,18 @@ def parser() -> argparse.ArgumentParser:
     worker = sub.add_parser('worker', help='独立执行全局单任务队列')
     worker.add_argument('--once', action='store_true')
     sub.add_parser('hash-password', help='交互生成 Web 口令哈希，不保存明文')
+    users=sub.add_parser('users',help='私有用户代码管理（不调用云端）')
+    actions=users.add_subparsers(dest='users_action',required=True)
+    generate=actions.add_parser('generate')
+    generate.add_argument('--names',nargs='+',default=['安比','妮可','比利','猫又','可琳'])
+    generate.add_argument('--daily-limit',type=int,default=2)
+    generate.add_argument('--daily-limits',type=int,nargs='+',help='与角色前缀一一对应；0表示不限')
+    generate.add_argument('--output',type=Path,required=True)
+    generate.add_argument('--export',type=Path,required=True)
+    load=actions.add_parser('import');load.add_argument('--file',type=Path,required=True)
+    actions.add_parser('list')
+    edit=actions.add_parser('set');edit.add_argument('id');edit.add_argument('--daily-limit',type=int)
+    flags=edit.add_mutually_exclusive_group();flags.add_argument('--disable',action='store_true');flags.add_argument('--enable',action='store_true')
     plan = sub.add_parser('plan', help='只查看时长和粗略请求量，不收费')
     plan.add_argument('input', type=Path)
     pre = sub.add_parser('prepare', help='只在本地提取 MP3 和截图')
@@ -90,6 +102,10 @@ def main(argv=None) -> int:
     args = parser().parse_args(argv)
     load_env(args.env_file)
     try:
+        if args.command == 'users':
+            from .web_users import command
+            command(args)
+            return 0
         if args.command == 'hash-password':
             import getpass
             from werkzeug.security import generate_password_hash

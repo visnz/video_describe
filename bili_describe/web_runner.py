@@ -14,6 +14,9 @@ from .web_config import Settings
 
 
 def execute_job(queue: TaskQueue, id: str, settings: Settings):
+    queue.daily_limit=settings.daily_limit
+    queue.global_daily_limit=settings.global_daily_limit
+    queue.begin_execution(id)
     row=queue.get(id)
     options=json.loads(row['options'])
     root=queue.task_dir(id)
@@ -45,6 +48,7 @@ def process_video(video,queue,id,settings,options,root):
         do_refine=options['software']=='blender', source_url=options.get('url',''))
     queue.update(id,phase='packaging')
     package_result(job,root/'result')
+    queue.archive_usage(id)
 
 
 if __name__=='__main__':

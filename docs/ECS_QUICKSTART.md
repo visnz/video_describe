@@ -1,5 +1,7 @@
 # 当前 ECS 路径交接
 
+当前0.4.0使用独立用户代码，不显示任务IP；视频/报告/截图/ZIP仅保留24小时，使用记录继续保留。账号导入、三档额度与升级命令以 [朋友站升级说明](FRIENDS.md) 为准。旧共享口令默认关闭，管理员口令保持独立。
+
 目标：Ubuntu，Python3.12与FFmpeg已安装，项目位于 `/home/visn/apps/video-describe`。应用后端只监听 `127.0.0.1:8000`，Nginx负责80/HTTPS入口。本说明没有执行远程部署。
 
 ## 更新与配置
@@ -13,11 +15,11 @@ chmod 700 web-data
 .venv/bin/python -m bili_describe hash-password
 ```
 
-保留现有服务器 API Key 配置，把生成的访问口令哈希和以下设置填入 `.env`（只给服务器用户读权限）。管理员另生成不同口令哈希。应用自行读取 `.env`，不需要在 shell 中 source：
+保留现有服务器 API Key 配置，把管理员口令哈希和以下设置填入 `.env`（只给服务器用户读权限）。朋友使用私下导入的独立用户代码。应用自行读取 `.env`，不需要在 shell 中 source：
 
 ```dotenv
 WEB_DATA_DIR=/home/visn/apps/video-describe/web-data
-WEB_PASSWORD_HASH=填入朋友口令哈希
+# 朋友用户通过 users import 导入，不设置共享口令
 WEB_ADMIN_PASSWORD_HASH=填入管理员口令哈希
 WEB_SECURE_COOKIE=0
 WEB_TRUST_PROXY=1
@@ -45,7 +47,7 @@ cd /home/visn/apps/video-describe
 
 常驻运行可以用systemd。`deploy/`的服务模板默认是专用用户和 `/opt` 路径，**不能原样套在当前 `/home/visn` 安装上**：管理员应修改 User/Group、WorkingDirectory、EnvironmentFile、ExecStart与ReadWritePaths，并让ProtectHome允许读取当前项目。私有读写目录仅开放 `web-data`。两服务不能各自配置不同的WEB_DATA_DIR。
 
-更新到0.3.3后重启Web与worker。源视频下载缓存24小时，命中不续期；worker每分钟检查到期文件，执行中保护到读完再删。报告与ZIP默认保留72小时。worker停止期间不会自动清理，恢复后继续。
+更新到0.3.3后重启Web与worker。源视频下载缓存24小时，命中不续期；worker每分钟检查到期文件，执行中保护到读完再删。报告与ZIP默认保留24小时。worker停止期间不会自动清理，恢复后继续。
 
 ## Nginx接入
 

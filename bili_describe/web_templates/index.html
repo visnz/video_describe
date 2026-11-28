@@ -7,9 +7,10 @@
 <div id="url-field" {% if allow_upload %}hidden{% endif %}><label for="bili-url">B站单视频链接</label><input id="bili-url" type="url" placeholder="https://www.bilibili.com/video/BV…"><p class="small muted">支持单视频和指定分P。{% if not allow_upload %}视频上传暂时关闭。{% endif %}</p></div>
 <label for="software">教程使用的软件</label><select id="software"><option value="blender">Blender</option><option value="speedtree">SpeedTree</option><option value="generic">其他软件 / 通用</option></select>
 <label class="check"><input id="voice" type="checkbox" checked><span>有配音讲解</span></label><p class="small muted">只有配乐或无声演示，请取消勾选。单条视频最多 {{ max_minutes }} 分钟。</p>
-<p class="small muted">处理会使用服务器配置的模型额度。</p><button id="submit-button" type="submit">加入处理队列 <span>→</span></button><progress id="upload-progress" max="100" value="0" hidden></progress><p id="notice" role="status"></p></form>
+<p class="small muted">处理会使用服务器配置的模型额度。</p><p id="quota-hint" class="small muted"></p><p class="small retention">源视频下载后保留一天；报告、截图、ZIP 等文件在任务结束后保留 {{ retention_hours }} 小时，到期清除，请及时下载。使用记录继续保留。</p><button id="submit-button" type="submit">加入处理队列 <span>→</span></button><progress id="upload-progress" max="100" value="0" hidden></progress><p id="notice" role="status"></p></form>
 </section><section class="panel queue-panel"><div class="section-head"><h2>处理队列</h2><span id="connection" class="pill">检查中</span></div>
 <p id="queue-hint" class="small muted">页面每3秒自动更新。关掉页面后任务仍会继续。</p>
 {% if admin %}<button id="pause-queue" class="quiet">暂停领取新任务</button>{% endif %}
 <div id="task-list"><div class="empty">还没有任务。<br>先提交一个视频吧。</div></div></section></div>
+{% if admin %}<section class="panel admin-panel"><h2>用户限额</h2><p class="small muted">0 表示个人每日不限，仍受全站每日上限约束。北京时间00:00刷新。开始处理计一次，排队取消释放预留，处理后失败/取消不返还。停用后已有登录也失效。</p><div id="user-list"></div><h2>使用记录</h2><p class="small muted">文件到期清理，记录保留。Token 仅统计收到 usage 的请求，不是费用账单。</p><div id="usage-list"></div></section>{% endif %}
 {% endblock %}

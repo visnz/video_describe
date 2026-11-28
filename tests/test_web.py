@@ -97,7 +97,7 @@ class QueueTests(unittest.TestCase):
 class WebTests(unittest.TestCase):
     def setup_app(self,root,**kwargs):
         kwargs.setdefault('allow_upload',True)
-        self.settings=Settings(root,password_hash=generate_password_hash('synthetic-friend-password',method='pbkdf2:sha256:1000'),
+        self.settings=Settings(root,allow_shared_password=True,password_hash=generate_password_hash('synthetic-friend-password',method='pbkdf2:sha256:1000'),
             admin_hash=generate_password_hash('synthetic-admin-password',method='pbkdf2:sha256:1000'),
             secret_key='synthetic-only-signing-key-for-tests',min_free_bytes=0,**kwargs)
         self.app=create_app(self.settings)
@@ -151,14 +151,15 @@ class WebTests(unittest.TestCase):
                 json={'url':'https://www.bilibili.com/video/BV1test'})
             id=response.json['id']
             queue=self.app.extensions['task_queue']
-            self.assertEqual(queue.get(id)['submitted_ip'],'127.0.0.1')
+            self.assertEqual(queue.get(id)['submitted_ip'],'')
             queue.update(id,title='真实视频标题')
             ordinary=client.get('/api/tasks').json['tasks'][0]
             self.assertNotIn('submitted_ip',ordinary)
             admin=self.app.test_client()
             self.login(admin,admin=True)
             detail=admin.get('/api/tasks').json['tasks'][0]
-            self.assertEqual(detail['submitted_ip'],'127.0.0.1')
+            self.assertNotIn('submitted_ip',detail)
+            self.assertIn('user_label',detail)
             self.assertEqual(detail['title'],'真实视频标题')
             self.assertIn('BV1test',detail['source_url'])
 
@@ -169,11 +170,11 @@ class WebTests(unittest.TestCase):
             r=client.post('/api/tasks',headers={**headers,'X-Forwarded-For':'203.0.113.42'},
                           json={'url':'https://www.bilibili.com/video/BV1test'})
             queue=self.app.extensions['task_queue']
-            self.assertEqual(queue.get(r.json['id'])['submitted_ip'],'203.0.113.42')
+            self.assertEqual(queue.get(r.json['id'])['submitted_ip'],'')
             old=queue.reserve('old','old video',{})
             admin=self.app.test_client()
             self.login(admin,admin=True)
-            self.assertEqual(admin.get('/api/tasks/'+old).json['submitted_ip'],'未记录（旧任务）')
+            self.assertNotIn('submitted_ip',admin.get('/api/tasks/'+old).json)
 
     def test_child_error_and_phase_survive_generic_parent_failure(self):
         with temporary() as folder:

@@ -33,7 +33,7 @@ def terminate_tree(process):
 class Worker:
     def __init__(self,settings: Settings,execute=None):
         self.settings=settings
-        self.queue=TaskQueue(settings.root,settings.max_pending,settings.per_owner)
+        self.queue=TaskQueue(settings.root,settings.max_pending,settings.per_owner,settings.daily_limit,settings.global_daily_limit)
         self.stop=threading.Event()
         self.execute=execute or self.subprocess_job
 
@@ -84,6 +84,8 @@ class Worker:
             self.queue.update(id,state='cancelled',phase='',error=redact_error(exc))
         except Exception as exc:
             self.queue.update(id,state='failed',error=redact_error(exc))
+        finally:
+            self.queue.archive_usage(id)
         return True
 
     def run(self,once=False):

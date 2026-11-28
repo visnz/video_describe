@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import ipaddress
 import html
 import hmac
 import re
@@ -23,6 +22,7 @@ from .export import DOCUMENTS
 from .media import VIDEO_EXTENSIONS
 from .web_config import Settings
 from .web_queue import QueueFull, TaskQueue
+from .web_users import Users, download_name
 
 
 def safe_result_path(root: Path, relative: str):
@@ -88,9 +88,12 @@ def rendered_markdown(text, id):
 
 def create_app(settings: Settings | None = None):
     settings=settings or Settings.from_env()
-    if not settings.password_hash:
-        raise ValueError('请先在服务器配置 WEB_PASSWORD_HASH 或至少12字符的 WEB_PASSWORD。')
-    queue=TaskQueue(settings.root,settings.max_pending,settings.per_owner)
+    queue=TaskQueue(settings.root,settings.max_pending,settings.per_owner,settings.daily_limit,settings.global_daily_limit)
+    users=Users(settings.root)
+    if not settings.admin_hash and not (settings.allow_shared_password and settings.password_hash):
+        with queue.connect() as db:
+            if not db.execute('SELECT 1 FROM users WHERE enabled=1 LIMIT 1').fetchone():
+                raise ValueError('请配置管理员口令或先导入用户代码。')
     key=settings.secret_key
     if not key:
         path=settings.root/'session.key'
@@ -127,6 +130,12 @@ def create_app(settings: Settings | None = None):
             if request.path.startswith('/api/'):
                 abort(401)
             return redirect(url_for('login'))
+        if not public and session.get('owner') and not session.get('admin'):
+            account=users.get(session.get('account_id',''))
+            if not (account and account['enabled']) and not (settings.allow_shared_password and session.get('legacy')):
+                session.clear()
+                if request.path.startswith('/api/'):abort(401)
+                return redirect(url_for('login'))
         if request.method in ('POST','PUT','DELETE'):
             received=request.headers.get('X-CSRF-Token','') or (request.form.get('csrf','') if request.endpoint=='login' else '')
             expected=session.get('csrf','')
@@ -169,11 +178,14 @@ def create_app(settings: Settings | None = None):
             password=request.form.get('password','')
             # Bound expensive password hashing and never echo the submitted value.
             is_admin=bool(settings.admin_hash and len(password)<=256 and check_password_hash(settings.admin_hash,password))
-            valid=is_admin or (len(password)<=256 and check_password_hash(settings.password_hash,password))
+            account=users.authenticate(password) if not is_admin else None
+            legacy=bool(settings.allow_shared_password and settings.password_hash and len(password)<=256 and check_password_hash(settings.password_hash,password)) if not account and not is_admin else False
+            valid=is_admin or account or legacy
             if valid:
-                owner=session.get('owner') or secrets.token_hex(16)
+                owner=account['id'] if account else 'admin' if is_admin else session.get('owner') or secrets.token_hex(16)
                 session.clear()
-                session.update(owner=owner,admin=is_admin,csrf=secrets.token_urlsafe(24),permanent=True)
+                session.update(owner=owner,account_id=account['id'] if account else '',user_label=account['label'] if account else '管理员' if is_admin else '旧会话',
+                               legacy=legacy,admin=is_admin,csrf=secrets.token_urlsafe(24),permanent=True)
                 with attempt_lock:
                     attempts.pop(ip,None)
                 return redirect(url_for('index'))
@@ -190,14 +202,7 @@ def create_app(settings: Settings | None = None):
     @app.get('/')
     def index():
         return render_template('index.html',max_mb=settings.upload_bytes//1024**2,max_minutes=settings.max_seconds//60,
-                               allow_upload=settings.allow_upload)
-
-    def submit_ip():
-        # Only ProxyFix (when explicitly enabled for a trusted proxy) may override the peer.
-        try:
-            return str(ipaddress.ip_address(request.remote_addr or ''))
-        except ValueError:
-            return ''
+                               allow_upload=settings.allow_upload,retention_hours=settings.retention_hours)
 
     def allowed(id):
         row=queue.get(id)
@@ -237,10 +242,13 @@ def create_app(settings: Settings | None = None):
             if own:
                 item['error'],item['phase']=failure(row)
             if session.get('admin'):
-                item['submitted_ip']=row['submitted_ip'] or '未记录（旧任务）'
+                item['user_label']=row['user_label'] or '旧会话'
                 item['source_url']=json.loads(row['options']).get('url','')
+            if own:
+                item['outcome']=row['outcome']
+                item['expires_at']=(row['finished_at'] or row['updated'])+settings.retention_hours*3600 if row['state'] in ('completed','failed','cancelled') else None
             result.append(item)
-        return jsonify(tasks=result,paused=queue.setting('paused')=='1',worker_alive=worker_alive())
+        return jsonify(tasks=result,paused=queue.setting('paused')=='1',worker_alive=worker_alive(),quota=queue.quota(session['owner']))
 
     @app.get('/api/tasks/<id>')
     def task(id):
@@ -248,7 +256,8 @@ def create_app(settings: Settings | None = None):
         result={k:row[k] for k in ('id','title','state','phase','error','created','updated')}
         result['error'],result['phase']=failure(row)
         if session.get('admin'):
-            result['submitted_ip']=row['submitted_ip'] or '未记录（旧任务）'
+            result['user_label']=row['user_label'] or '旧会话'
+            result.update({k:row[k] for k in ('usage_calls','usage_tokens','outcome','started_at','finished_at')})
         root=queue.task_dir(id)/'result'
         result['documents']=sorted(p.name for p in root.glob('*.md') if p.name in DOCUMENTS) if row['state']=='completed' else []
         return jsonify(result)
@@ -262,7 +271,7 @@ def create_app(settings: Settings | None = None):
             choice=options(data)
             url=validate_bilibili_url(data.get('url',''))
             reference=urllib.parse.urlsplit(url).path.rstrip('/').split('/')[-1]
-            id=queue.reserve(session['owner'],f'B站 · {reference}（待读取标题）',dict(choice,kind='url',url=url),submitted_ip=submit_ip())
+            id=queue.reserve(session['owner'],f'B站 · {reference}（待读取标题）',dict(choice,kind='url',url=url))
             return jsonify(id=id,state='queued'),202
         except (ValueError,QueueFull) as exc:
             return jsonify(error=str(exc)),429 if isinstance(exc,QueueFull) else 400
@@ -283,7 +292,7 @@ def create_app(settings: Settings | None = None):
             if shutil.disk_usage(settings.root).free<request.content_length+settings.min_free_bytes:
                 raise ValueError('服务器剩余空间不足，请联系管理员。')
             filename='source'+extension
-            id=queue.reserve(session['owner'],name,dict(choice,kind='upload',filename=filename),uploading=True,submitted_ip=submit_ip())
+            id=queue.reserve(session['owner'],name,dict(choice,kind='upload',filename=filename),uploading=True)
             root=queue.task_dir(id)/'input'
             root.mkdir()
             total=0
@@ -323,9 +332,37 @@ def create_app(settings: Settings | None = None):
             queue.setting('paused','1' if value else '0')
         return jsonify(paused=queue.setting('paused')=='1',max_pending=settings.max_pending,max_calls=settings.max_calls)
 
+    @app.get('/api/admin/users')
+    def user_list():
+        if not session.get('admin'):abort(403)
+        with queue.connect() as db:
+            rows=[dict(r) for r in db.execute('SELECT id,label,enabled,daily_limit FROM users ORDER BY created')]
+        for row in rows:row['quota']=queue.quota(row['id'])
+        return jsonify(users=rows)
+
+    @app.post('/api/admin/users/<id>')
+    def user_update(id):
+        if not session.get('admin'):abort(403)
+        data=request.get_json(silent=True) or {}
+        if not isinstance(data,dict):return jsonify(error='请求格式无效。'),400
+        limit,enabled=data.get('daily_limit'),data.get('enabled')
+        if (not isinstance(data,dict) or isinstance(limit,bool) or not isinstance(limit,int)
+                or not 0<=limit<=1000 or not isinstance(enabled,bool)):
+            return jsonify(error='每日额度须为0至1000的整数；0表示不限。'),400
+        try:users.configure(id,limit,enabled)
+        except ValueError as exc:return jsonify(error=str(exc)),400
+        return jsonify(ok=True)
+
+    @app.get('/api/admin/usage')
+    def usage_history():
+        if not session.get('admin'):abort(403)
+        with queue.connect() as db:
+            rows=[dict(r) for r in db.execute('SELECT id,user_label,title,state,outcome,created,started_at,finished_at,usage_calls,usage_tokens FROM tasks ORDER BY seq DESC LIMIT 100')]
+        return jsonify(records=rows,note='token来自已保存的模型usage响应；缺失不代表免费或零消耗，金额以云控制台为准。')
+
     def result_file(id,relative):
         row=allowed(id)
-        if row['state']!='completed':
+        if row['state']!='completed' or time.time()>=(row['finished_at'] or row['updated'])+settings.retention_hours*3600:
             abort(404)
         try:
             return safe_result_path(queue.task_dir(id)/'result',relative)
@@ -351,12 +388,12 @@ def create_app(settings: Settings | None = None):
     @app.get('/api/tasks/<id>/download')
     def download(id):
         row=allowed(id)
-        if row['state']!='completed':
+        if row['state']!='completed' or time.time()>=(row['finished_at'] or row['updated'])+settings.retention_hours*3600:
             abort(404)
         path=queue.task_dir(id)/'result.zip'
         if not path.is_file():
             abort(404)
-        return send_file(path,as_attachment=True,download_name=f'tutorial-{id[:8]}.zip',mimetype='application/zip')
+        return send_file(path,as_attachment=True,download_name=download_name(row),mimetype='application/zip')
 
     def worker_alive():
         heartbeat=float(queue.setting('heartbeat') or '0')
