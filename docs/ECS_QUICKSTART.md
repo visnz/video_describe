@@ -1,0 +1,68 @@
+# 当前 ECS 路径交接
+
+目标：Ubuntu，Python3.12与FFmpeg已安装，项目位于 `/home/visn/apps/video-describe`。应用后端只监听 `127.0.0.1:8000`，Nginx负责80/HTTPS入口。本说明没有执行远程部署。
+
+## 更新与配置
+
+```bash
+cd /home/visn/apps/video-describe
+git pull --ff-only
+.venv/bin/python -m pip install -e '.[web]'
+mkdir -p web-data
+chmod 700 web-data
+.venv/bin/python -m bili_describe hash-password
+```
+
+保留现有服务器 API Key 配置，把生成的访问口令哈希和以下设置填入 `.env`（只给服务器用户读权限）。管理员另生成不同口令哈希。应用自行读取 `.env`，不需要在 shell 中 source：
+
+```dotenv
+WEB_DATA_DIR=/home/visn/apps/video-describe/web-data
+WEB_PASSWORD_HASH=填入朋友口令哈希
+WEB_ADMIN_PASSWORD_HASH=填入管理员口令哈希
+WEB_SECURE_COOKIE=0
+WEB_TRUST_PROXY=1
+```
+
+百炼 `DASHSCOPE_API_KEY` 等由现有服务器环境或这份私有 `.env` 提供，不写进代码，不发送到前端。HTTP阶段 Cookie Secure=0；Nginx配置好HTTPS后改成1并重启Web。
+
+## 两个独立进程
+
+Web：
+
+```bash
+cd /home/visn/apps/video-describe
+.venv/bin/python -m bili_describe serve --host 127.0.0.1 --port 8000
+```
+
+Worker（另一个终端，同一目录、同一环境）：
+
+```bash
+cd /home/visn/apps/video-describe
+.venv/bin/python -m bili_describe worker
+```
+
+常驻运行可以用systemd。`deploy/`的服务模板默认是专用用户和 `/opt` 路径，**不能原样套在当前 `/home/visn` 安装上**：管理员应修改 User/Group、WorkingDirectory、EnvironmentFile、ExecStart与ReadWritePaths，并让ProtectHome允许读取当前项目。私有读写目录仅开放 `web-data`。两服务不能各自配置不同的WEB_DATA_DIR。
+
+## Nginx接入
+
+上游：`http://127.0.0.1:8000`。代理 `/` 即可，无需为处理视频建立长连接。上传上限默认256MB，Nginx `client_max_body_size 256m`。保留Cookie、Host，并覆盖 `X-Forwarded-For`、`X-Forwarded-Proto`；后端8000不要对公网开放。域名/HTTPS由服务器管理员配置。
+
+`WEB_DATA_DIR`不能作为Nginx的root/alias。报告、图片和ZIP必须经Python鉴权路由访问。
+
+## 健康与任务接口
+
+```bash
+curl --fail http://127.0.0.1:8000/healthz
+curl --fail http://127.0.0.1:8000/readyz
+```
+
+- `GET /healthz`：Web/数据库健康，包含 `worker_alive`。
+- `GET /readyz`：worker30秒内心跳在线返回200，否则503。
+- `POST /api/upload`：上传原始视频body，文件名/软件/配音选项由查询参数提交；前端已经实现。
+- `POST /api/tasks`：提交单条B站链接JSON。
+- 提交成功返回HTTP202和 `{ "id": "任务ID", "state": "queued" }`。
+- `GET /api/tasks/<id>`：登录后查询 `state`、`phase`、`error`、可浏览文档列表。页面每3秒轮询，无伪造的百分比。
+- `GET /tasks/<id>/view/summary.md`：复现入口；另支持tutorial.md和evidence.md。
+- `GET /api/tasks/<id>/download`：登录鉴权后下载ZIP。
+
+除健康/登录/静态资源外均需有效会话，修改请求还需CSRF token。普通朋友只访问当前会话的任务，管理员可以管理全部任务。worker全局一次一个视频；Web进程本身绝不执行提炼。

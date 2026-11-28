@@ -25,6 +25,12 @@ def parser() -> argparse.ArgumentParser:
     doctor = sub.add_parser('doctor', help='检查本地环境，不调用云端')
     doctor.add_argument('--json', action='store_true')
     sub.add_parser('models', help='查看本地模型与免费额度快照，不调用云端')
+    web = sub.add_parser('serve', help='启动本地 Web API，不执行视频任务')
+    web.add_argument('--host', default='127.0.0.1')
+    web.add_argument('--port', type=int, default=8765)
+    worker = sub.add_parser('worker', help='独立执行全局单任务队列')
+    worker.add_argument('--once', action='store_true')
+    sub.add_parser('hash-password', help='交互生成 Web 口令哈希，不保存明文')
     plan = sub.add_parser('plan', help='只查看时长和粗略请求量，不收费')
     plan.add_argument('input', type=Path)
     pre = sub.add_parser('prepare', help='只在本地提取 MP3 和截图')
@@ -84,6 +90,22 @@ def main(argv=None) -> int:
     args = parser().parse_args(argv)
     load_env(args.env_file)
     try:
+        if args.command == 'hash-password':
+            import getpass
+            from werkzeug.security import generate_password_hash
+            value = getpass.getpass('Web password (12+ characters): ')
+            if len(value) < 12 or value != getpass.getpass('Confirm password: '):
+                raise ValueError('口令太短或两次不一致。')
+            print(generate_password_hash(value))
+            return 0
+        if args.command == 'serve':
+            from .web import serve
+            serve(args.host,args.port)
+            return 0
+        if args.command == 'worker':
+            from .web_worker import main as worker_main
+            worker_main(args.once)
+            return 0
         if args.command == 'models':
             from .billing import ModelPolicy
             policy = ModelPolicy(Path('runs'))

@@ -1,0 +1,36 @@
+# Merge the http-level zones into the administrator's existing Nginx configuration.
+# Replace tutorial.example.com and configure HTTPS certificates separately.
+limit_req_zone $binary_remote_addr zone=video_login:1m rate=5r/m;
+limit_req_zone $binary_remote_addr zone=video_submit:1m rate=6r/m;
+limit_conn_zone $binary_remote_addr zone=video_connections:1m;
+
+server {
+    listen 80;
+    server_name tutorial.example.com;
+    # On a public deployment redirect this HTTP server to an HTTPS server.
+    client_max_body_size 256m;
+    client_body_timeout 120s;
+    limit_conn video_connections 4;
+
+    location = /login {
+        limit_req zone=video_login burst=5 nodelay;
+        proxy_pass http://127.0.0.1:8000;
+        include /etc/nginx/snippets/video-describe-proxy.conf;
+    }
+    location = /api/upload {
+        limit_req zone=video_submit burst=2 nodelay;
+        proxy_request_buffering off;
+        proxy_pass http://127.0.0.1:8000;
+        include /etc/nginx/snippets/video-describe-proxy.conf;
+    }
+    location = /api/tasks {
+        limit_req zone=video_submit burst=3 nodelay;
+        proxy_pass http://127.0.0.1:8000;
+        include /etc/nginx/snippets/video-describe-proxy.conf;
+    }
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        include /etc/nginx/snippets/video-describe-proxy.conf;
+    }
+    # Do not create any alias/root exposing WEB_DATA_DIR.
+}

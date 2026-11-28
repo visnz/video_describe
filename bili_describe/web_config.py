@@ -1,0 +1,49 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass
+class Settings:
+    root: Path
+    password_hash: str = ''
+    admin_hash: str = ''
+    secret_key: str = ''
+    upload_bytes: int = 256 * 1024**2
+    task_bytes: int = 1024**3
+    max_seconds: int = 1800
+    task_timeout: int = 7200
+    max_pending: int = 10
+    per_owner: int = 3
+    max_calls: int = 120
+    retention_hours: int = 72
+    secure_cookie: bool = False
+    trust_proxy: bool = False
+    min_free_bytes: int = 512 * 1024**2
+
+    @classmethod
+    def from_env(cls):
+        from werkzeug.security import generate_password_hash
+        password = os.environ.get('WEB_PASSWORD','')
+        admin = os.environ.get('WEB_ADMIN_PASSWORD','')
+        for value in (password, admin):
+            if value and len(value) < 12:
+                raise ValueError('Web 口令至少12个字符；请通过服务器环境配置。')
+        return cls(
+            root=Path(os.environ.get('WEB_DATA_DIR','web-data')).resolve(),
+            password_hash=os.environ.get('WEB_PASSWORD_HASH','') or (generate_password_hash(password) if password else ''),
+            admin_hash=os.environ.get('WEB_ADMIN_PASSWORD_HASH','') or (generate_password_hash(admin) if admin else ''),
+            secret_key=os.environ.get('WEB_SECRET_KEY',''),
+            upload_bytes=int(os.environ.get('WEB_MAX_UPLOAD_MB','256'))*1024**2,
+            task_bytes=int(os.environ.get('WEB_MAX_TASK_MB','1024'))*1024**2,
+            max_seconds=int(os.environ.get('WEB_MAX_VIDEO_SECONDS','1800')),
+            task_timeout=int(os.environ.get('WEB_TASK_TIMEOUT','7200')),
+            max_pending=int(os.environ.get('WEB_MAX_PENDING','10')),
+            per_owner=int(os.environ.get('WEB_MAX_PER_SESSION','3')),
+            max_calls=int(os.environ.get('WEB_MAX_CALLS','120')),
+            retention_hours=int(os.environ.get('WEB_RETENTION_HOURS','72')),
+            secure_cookie=os.environ.get('WEB_SECURE_COOKIE')=='1',
+            trust_proxy=os.environ.get('WEB_TRUST_PROXY')=='1',
+            min_free_bytes=int(os.environ.get('WEB_MIN_FREE_MB','512'))*1024**2)

@@ -4,7 +4,26 @@
 
 支持带配音/字幕教程、无配音演示和独立的叙事整理模式。Blender 有专用提示和部分接口检查；SpeedTree 等软件沿用通用证据框架，不套用 Blender 节点规则。
 
-目前是 **Python CLI，没有网页、账号系统或 ECS 一键部署**。视频提炼不等于已在软件中验证，快速演示里的缺帧、遮挡和模糊数字仍可能造成信息不足。
+提供 **CLI 和供少量朋友使用的 Web MVP**：登录、上传/B站链接、统一单任务队列、在线浏览报告、下载 WebP ZIP。Web 与 worker 独立运行，由 Nginx/Apache 反代。视频提炼不等于已在软件中验证，缺帧、遮挡和模糊数字仍可能造成信息不足。
+
+## 网页启动（0.3.0）
+
+```powershell
+python -m pip install -e ".[web]"
+python -m bili_describe hash-password
+```
+
+把哈希填入 `.env` 的 `WEB_PASSWORD_HASH`，管理员另配 `WEB_ADMIN_PASSWORD_HASH`。百炼 Key 仍由服务器环境或本机 `.env` 提供，不放浏览器。
+
+```powershell
+# 两个终端、同一工作目录与环境
+python -m bili_describe serve --host 127.0.0.1 --port 8765
+python -m bili_describe worker
+```
+
+访问 http://127.0.0.1:8765 。提交后立即返回任务 ID，页面轮询；全局只处理一个视频。上传和结果位于私有 `WEB_DATA_DIR`，报告与截图需登录且验证任务所有权；管理员可查看全部任务和暂停队列。ZIP 保留完整步骤/转写，图像转 WebP，排除源视频、密钥和内部缓存。
+
+部署参数、健康接口、资源限制和 Ubuntu 服务样例见 [Web 使用与部署](docs/WEB.md)；`deploy/` 提供 systemd 和 Nginx 配置模板。目前未在目标 Ubuntu ECS 上实测。
 
 ## 朋友 clone 后从这里开始
 

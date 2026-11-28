@@ -1,0 +1,30 @@
+[Unit]
+Description=Video Describe single worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=video-describe
+Group=video-describe
+WorkingDirectory=/opt/video_describe
+EnvironmentFile=/etc/video-describe.env
+Environment=PYTHONUNBUFFERED=1
+Environment=FFMPEG_THREADS=1
+Environment=OMP_NUM_THREADS=1
+ExecStart=/opt/video_describe/.venv/bin/python -m bili_describe worker
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/video-describe
+MemoryMax=896M
+CPUQuota=150%
+TasksMax=128
+KillMode=control-group
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

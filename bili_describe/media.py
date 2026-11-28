@@ -75,6 +75,7 @@ def prepare(video: Path, output: Path, interval: float = 30, max_frames: int = 5
         effective = max(interval, info['duration'] / max_frames)
         for i in range(max(1, math.ceil(info['duration'] / effective))):
             get_frame(job, i * effective)
+        get_frame(job, max(0, info['duration'] - .1))
         manifest = read_json(manifest_path)
         manifest['effective_interval'] = effective
         write_json(manifest_path, manifest)

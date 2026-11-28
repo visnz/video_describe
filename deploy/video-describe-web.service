@@ -1,0 +1,25 @@
+[Unit]
+Description=Video Describe Web
+After=network.target
+
+[Service]
+User=video-describe
+Group=video-describe
+WorkingDirectory=/opt/video_describe
+EnvironmentFile=/etc/video-describe.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/video_describe/.venv/bin/python -m bili_describe serve --host 127.0.0.1 --port 8765
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/video-describe
+MemoryMax=256M
+TasksMax=64
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

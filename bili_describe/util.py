@@ -57,6 +57,11 @@ def natural_key(value):
 
 
 def command(args: list[str], timeout: int = 1800) -> str:
+    if os.environ.get('BILI_LOCAL_MEDIA_ONLY')=='1' and Path(args[0]).stem in ('ffmpeg','ffprobe'):
+        args=[args[0],'-protocol_whitelist','file,pipe',*args[1:]]
+    if os.environ.get('FFMPEG_THREADS') and Path(args[0]).stem=='ffmpeg':
+        threads=str(max(1,min(16,int(os.environ['FFMPEG_THREADS']))))
+        args=[args[0],'-threads',threads,'-filter_threads',threads,*args[1:-1],'-threads',threads,args[-1]]
     try:
         result = subprocess.run(args, capture_output=True, text=True, encoding='utf-8',
                                 errors='replace', timeout=timeout, check=False)
