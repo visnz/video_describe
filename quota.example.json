@@ -1,0 +1,10 @@
+{
+  "note": "复制为 quota.local.json，按自己控制台更新。status=free 只是本地快照，不是实时余额证明。free-only 还需配合平台用完即停。",
+  "chains": {"text": ["qwen4-max", "qwen3.8-max-0902"], "vision": ["qwen4-max", "qwen3.8-max-0902", "qwen3.8-omni-flash"], "asr": ["qwen-audio-3.1-asr-flash"]},
+  "models": {
+    "qwen4-max": {"roles": ["text", "vision"], "status": "unknown", "expires_at": null},
+    "qwen3.8-max-0902": {"roles": ["text", "vision"], "status": "unknown", "expires_at": null},
+    "qwen3.8-omni-flash": {"roles": ["text", "vision"], "status": "unknown", "expires_at": null},
+    "qwen-audio-3.1-asr-flash": {"roles": ["asr"], "transport": "native-sse", "status": "unknown", "expires_at": null}
+  }
+}

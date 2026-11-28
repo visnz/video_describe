@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bilibili-describe"
+version = "0.2.0"
+description = "Evidence-linked software tutorial handoffs from local videos"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["Pillow>=10,<13"]
+
+[project.optional-dependencies]
+ocr = ["rapidocr>=3,<4", "onnxruntime>=1.20,<2"]
+download = ["yt-dlp>=2026.1"]
+
+[project.scripts]
+bili-describe = "bili_describe.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["bili_describe*"]
+
+[tool.setuptools.package-data]
+bili_describe = ["data/*.json", "prompts/*.txt"]

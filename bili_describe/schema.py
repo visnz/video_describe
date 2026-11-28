@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+import math
+import re
+
+
+def strings(value, field: str, nonempty: bool = False) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+        raise ValueError(f'{field} 必须是字符串数组。')
+    if nonempty and not any(x.strip() for x in value):
+        raise ValueError(f'{field} 不能为空。')
+    return value
+
+
+def validate_steps(data: dict, start: float, end: float, evidence: dict, profile: str = 'tutorial') -> dict:
+    if not isinstance(data.get('steps'), list):
+        raise ValueError('模型输出缺少 steps 数组。')
+    for field in ('title', 'summary', 'software_version'):
+        if not isinstance(data.get(field, ''), str):
+            raise ValueError(f'{field} 必须为文字。')
+    strings(data.setdefault('prerequisites', []), 'prerequisites')
+    strings(data.setdefault('gaps', []), 'gaps')
+    strings(data.setdefault('people', []), 'people')
+    for step in data['steps']:
+        if not isinstance(step, dict):
+            raise ValueError('step 必须为对象。')
+        for field in ('title', 'state', 'result'):
+            if not isinstance(step.get(field), str):
+                raise ValueError(f'步骤缺少文字字段 {field}。')
+        a, b = step.get('start'), step.get('end')
+        if (isinstance(a, bool) or isinstance(b, bool) or not isinstance(a, (float, int))
+                or not isinstance(b, (float, int)) or not math.isfinite(a) or not math.isfinite(b)
+                or a < start - .01 or b > end + .01 or a < 0 or b <= a):
+            raise ValueError('模型步骤时间超出当前窗口或起止顺序错误。')
+        strings(step.get('actions'), 'actions', True)
+        ids = strings(step.get('evidence_ids'), 'evidence_ids', True)
+        if any(x not in evidence for x in ids):
+            raise ValueError('模型引用了不存在的证据 ID。')
+        nearby = any((evidence[x].get('start', evidence[x].get('time', 0)) <= b + 15
+                      and evidence[x].get('end', evidence[x].get('time', 0)) >= a - 15) for x in ids)
+        if not nearby:
+            raise ValueError('步骤证据与步骤时间不匹配。')
+        if step.get('status') not in ('observed', 'inferred', 'uncertain'):
+            raise ValueError('步骤 status 无效。')
+        strings(step.setdefault('uncertainties', []), 'uncertainties')
+        strings(step.setdefault('supplemental_actions', []), 'supplemental_actions')
+        if step['supplemental_actions'] and step['status'] == 'observed':
+            step['status'] = 'inferred'
+        if step['uncertainties']:
+            step['status'] = 'uncertain'
+        if profile == 'narrative':
+            if step.get('claim_type') not in ('narrator', 'quoted_material', 'inference', 'unclear'):
+                raise ValueError('叙事记录缺少有效 claim_type。')
+            if step['claim_type'] in ('inference', 'unclear'):
+                step['status'] = 'uncertain' if step['claim_type'] == 'unclear' or step['uncertainties'] else 'inferred'
+            if not isinstance(step.setdefault('event_time', '未说明'), str):
+                raise ValueError('event_time 必须为文字。')
+            strings(step.setdefault('important_details', []), 'important_details')
+            strings(step.setdefault('relations', []), 'relations')
+        for field, required in (('parameters', ('name', 'value', 'source')),
+                                ('connections', ('from', 'to', 'source'))):
+            if not isinstance(step.setdefault(field, []), list):
+                raise ValueError(f'{field} 必须为数组。')
+            for item in step[field]:
+                if not isinstance(item, dict) or not all(isinstance(item.get(k), str) for k in required):
+                    raise ValueError(f'{field} 字段不完整。')
+                # Models sometimes put several valid IDs in the source string. Canonicalize
+                # only separators; never accept an invented ID or discard an unknown source.
+                raw_source = item['source'].strip()
+                mentioned = re.findall(r'[TF]\d+', raw_source)
+                if any(s not in evidence for s in mentioned):
+                    raise ValueError('参数或节点连接包含不存在的来源。')
+                clean_source = re.sub(r'（[^）]*）|\([^)]*\)', '', raw_source).strip()
+                sources = item.get('sources') or re.split(r'[,，;；\s/]+', clean_source)
+                if not isinstance(sources, list) or not sources or any(s not in evidence for s in sources):
+                    raise ValueError('参数或节点连接包含不存在的来源。')
+                for source in sources:
+                    if source not in ids:
+                        ids.append(source)
+                item['source'] = sources[0]
+                if raw_source != clean_source:
+                    item['source_note'] = raw_source
+                if len(sources) > 1:
+                    item['sources'] = list(dict.fromkeys(sources))
+    return data

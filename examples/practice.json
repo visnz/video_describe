@@ -1,0 +1,11 @@
+{
+  "description": "以基础立方体和球体练习倒角及材质。后续可根据真实教程调整规格。",
+  "objects": [
+    {"name": "BeveledCube", "kind": "cube", "location": [-1.5, 0, 1], "bevel": 0.1,
+      "material": {"color": [0.2, 0.5, 0.8, 1], "roughness": 0.45}},
+    {"name": "MaterialSphere", "kind": "sphere", "location": [1.5, 0, 1],
+      "material": {"color": [0.7, 0.25, 0.35, 1], "roughness": 0.3}},
+    {"name": "Ground", "kind": "plane", "scale": [5, 5, 1],
+      "material": {"color": [0.1, 0.1, 0.1, 1], "roughness": 0.7}}
+  ]
+}
