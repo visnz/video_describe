@@ -111,6 +111,24 @@ class SpeechAndCaptionTests(unittest.TestCase):
 
 
 class CloudTests(unittest.TestCase):
+    def test_qwen_structured_stages_and_handoff_budget(self):
+        for model, stage, json_mode, budget in (
+            ('qwen4-max', 'analyze', True, 12000),
+            ('qwen4-max', 'refine', True, 12000),
+            ('qwen4-max', 'handoff', True, 24000),
+            ('qwen4-max', 'overview', False, 12000),
+            ('other-model', 'handoff', False, 12000),
+        ):
+            with self.subTest(model=model, stage=stage), temporary() as folder:
+                cloud = Cloud(Path(folder))
+                with patch.object(cloud, '_request_one', return_value={}) as request:
+                    cloud.request('/compatible-mode/v1/chat/completions', {
+                        'model': model, 'messages': [{'role': 'user', 'content': 'Return JSON'}],
+                        'max_tokens': 12000}, stage)
+                payload = request.call_args.args[1]
+                self.assertEqual(payload.get('response_format') == {'type': 'json_object'}, json_mode)
+                self.assertEqual(payload['max_tokens'], budget)
+
     def test_cache_and_payload_change(self):
         with temporary() as folder, patch.dict(os.environ, {'DASHSCOPE_API_KEY': 'test-secret', 'DASHSCOPE_HOST': 'https://example.test'}):
             cloud = Cloud(Path(folder), max_calls=2)
@@ -219,6 +237,35 @@ class EvidenceTests(unittest.TestCase):
         align_window_boundaries(self.document, 0, 3, self.evidence)
         with self.assertRaises(ValueError):
             validate_steps(self.document, 0, 3, self.evidence)
+
+    def test_empty_actions_preserve_step_and_mark_unknown(self):
+        for actions in ([], [' ', '']):
+            with self.subTest(actions=actions):
+                document = copy.deepcopy(self.document)
+                step = document['steps'][0]
+                step['actions'] = actions
+                step['status'] = 'observed'
+                evidence_ids = list(step['evidence_ids'])
+                validate_steps(document, 0, 3, self.evidence)
+                validate_steps(document, 0, 3, self.evidence)
+                self.assertEqual(len(document['steps']), 1)
+                self.assertEqual(step['actions'], actions)
+                self.assertEqual(step['evidence_ids'], evidence_ids)
+                self.assertEqual(step['status'], 'uncertain')
+                self.assertEqual(len(step['uncertainties']), 1)
+
+    def test_empty_actions_still_require_real_evidence(self):
+        self.step['actions'] = []
+        self.step['evidence_ids'] = ['F999999']
+        with self.assertRaises(ValueError):
+            validate_steps(self.document, 0, 3, self.evidence)
+
+    def test_non_array_actions_remain_invalid(self):
+        for actions in (None, '', [None]):
+            with self.subTest(actions=actions):
+                self.step['actions'] = actions
+                with self.assertRaises(ValueError):
+                    validate_steps(self.document, 0, 3, self.evidence)
 
     def test_compact_summary_preserves_chapters_and_detailed_input(self):
         self.step['actions'].append('设置段数')

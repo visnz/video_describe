@@ -94,32 +94,48 @@ def refine(job: Path, cloud: Cloud, chapter: dict, segments: list[dict], evidenc
         if frame not in frames:
             frames.append(frame)
         evidence[frame['id']] = frame
+    refinement_failed = False
     # Batch all requested frames; preserve every original step even when the model returns no patches.
     for index in range(0, len(frames), 4):
         batch = frames[index:index + 4]
         content = [{'type': 'text', 'text': json.dumps({'window': [start, end],
             'steps': chapter['steps'], 'transcript': segments}, ensure_ascii=False)}]
         content += visual_content(job, batch, crops=True)
-        result = parse_object(cloud.chat(os.environ.get('VISION_MODEL', 'qwen4-max'),
-            [{'role': 'system', 'content': prompt('narrative_refine' if profile == 'narrative' else 'refine')},
-             {'role': 'user', 'content': content}], 'refine'))
-        if not isinstance(result.get('updates'), list):
-            raise ValueError('复核结果缺少 updates 数组。')
-        updated = copy.deepcopy(chapter)
-        allowed = {'state', 'actions', 'supplemental_actions', 'parameters', 'connections', 'result', 'evidence_ids', 'status', 'uncertainties'}
-        if profile == 'narrative':
-            allowed = {'state', 'actions', 'result', 'event_time', 'important_details', 'relations',
-                       'claim_type', 'evidence_ids', 'status', 'uncertainties'}
-        for item in result['updates']:
-            number, patch = item.get('step_index'), item.get('patch')
-            if (isinstance(number, bool) or not isinstance(number, int) or number < 0
-                    or number >= len(updated['steps']) or not isinstance(patch, dict) or set(patch) - allowed):
-                raise ValueError('复核结果包含无效步骤序号或修改字段。')
-            previous = updated['steps'][number]
-            if 'evidence_ids' in patch:
-                patch['evidence_ids'] = list(dict.fromkeys(previous['evidence_ids'] + patch['evidence_ids']))
-            previous.update(patch)
-        chapter = validate_steps(updated, start, end, evidence, profile)
+        try:
+            response = cloud.chat(os.environ.get('VISION_MODEL', 'qwen4-max'),
+                [{'role': 'system', 'content': prompt('narrative_refine' if profile == 'narrative' else 'refine')},
+                 {'role': 'user', 'content': content}], 'refine')
+            result = parse_object(response)
+            if not isinstance(result.get('updates'), list):
+                raise ValueError('复核结果缺少 updates 数组。')
+            updated = copy.deepcopy(chapter)
+            allowed = {'state', 'actions', 'supplemental_actions', 'parameters', 'connections', 'result', 'evidence_ids', 'status', 'uncertainties'}
+            if profile == 'narrative':
+                allowed = {'state', 'actions', 'result', 'event_time', 'important_details', 'relations',
+                           'claim_type', 'evidence_ids', 'status', 'uncertainties'}
+            for item in result['updates']:
+                if not isinstance(item, dict):
+                    raise ValueError('复核条目必须为对象。')
+                number, patch = item.get('step_index'), item.get('patch')
+                if (isinstance(number, bool) or not isinstance(number, int) or number < 0
+                        or number >= len(updated['steps']) or not isinstance(patch, dict) or set(patch) - allowed):
+                    raise ValueError('复核结果包含无效步骤序号或修改字段。')
+                previous = updated['steps'][number]
+                if 'evidence_ids' in patch:
+                    patch['evidence_ids'] = list(dict.fromkeys(previous['evidence_ids'] + patch['evidence_ids']))
+                previous.update(patch)
+            chapter = validate_steps(updated, start, end, evidence, profile)
+        except (ValueError, TypeError):
+            # Reject this entire patch batch, retaining the last validated chapter.
+            refinement_failed = True
+    if refinement_failed:
+        note = '部分复核输出格式或字段校验未通过；保留此前有效步骤，复核未完成，请回查原始证据。'
+        if note not in chapter.setdefault('gaps', []):
+            chapter['gaps'].append(note)
+        for step in chapter['steps']:
+            if note not in step['uncertainties']:
+                step['uncertainties'].append(note)
+            step['status'] = 'uncertain'
     return chapter
 
 

@@ -32,7 +32,12 @@ def validate_steps(data: dict, start: float, end: float, evidence: dict, profile
                 or not isinstance(b, (float, int)) or not math.isfinite(a) or not math.isfinite(b)
                 or a < start - .01 or b > end + .01 or a < 0 or b < a):
             raise ValueError(f'步骤 {index} 时间 {a!r}–{b!r}s 无效；当前窗口 {start:g}–{end:g}s。')
-        strings(step.get('actions'), 'actions', True)
+        actions = strings(step.get('actions'), 'actions')
+        if not any(action.strip() for action in actions):
+            notes = strings(step.setdefault('uncertainties', []), 'uncertainties')
+            note = '模型未提供操作描述；保留本步骤及来源，具体操作待回查原始证据。'
+            if note not in notes:
+                notes.append(note)
         ids = strings(step.get('evidence_ids'), 'evidence_ids', True)
         if any(x not in evidence for x in ids):
             raise ValueError('模型引用了不存在的证据 ID。')

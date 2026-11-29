@@ -83,6 +83,10 @@ class Cloud:
             if model != primary:
                 self.policy.switched(primary, model, '优先免费候选或原模型额度不足')
             candidate = {**payload, 'model': model}
+            if model == 'qwen4-max' and label in ('analyze', 'refine', 'handoff'):
+                candidate['response_format'] = {'type': 'json_object'}
+                if label == 'handoff':
+                    candidate['max_tokens'] = 24000
             if role in ('text', 'vision'):
                 if model == 'qwen3.8-omni-flash':
                     candidate.pop('enable_thinking', None)
