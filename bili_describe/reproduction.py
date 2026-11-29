@@ -103,7 +103,7 @@ def build_handoff(raw: dict, evidence: dict, software: str = 'blender') -> dict:
     issues, nodes = [], {}
     result = {'format_version': 1, 'software': software, 'software_version': str(raw.get('software_version', 'unknown')),
               'nodes': [], 'links': [], 'environment': [], 'resources': [], 'steps': [], 'unknowns': [],
-              'screenshots': [], 'issues': issues,
+              'screenshots': [], 'issues': issues, 'appearance': [], 'animation': [], 'hierarchy': [],
               'verification': {'blender_executed': False, 'scope': '仅证据与结构校验，未执行教程'}}
 
     def accept(item, label):
@@ -115,7 +115,7 @@ def build_handoff(raw: dict, evidence: dict, software: str = 'blender') -> dict:
 
     result['goal'] = accept(raw.get('goal'), '目标') or {
         'value': '目标待核对', 'basis': 'unknown', 'evidence_ids': [], 'at': 0, 'state': 'unknown'}
-    for field in ('environment', 'resources', 'steps', 'unknowns'):
+    for field in ('environment', 'resources', 'steps', 'unknowns', 'appearance', 'animation'):
         for item in raw.get(field, []):
             checked = accept(item, field)
             if checked:
@@ -130,6 +130,8 @@ def build_handoff(raw: dict, evidence: dict, software: str = 'blender') -> dict:
         if not identity:
             continue
         record = {'id': node_id, 'type': str(node.get('type', 'unknown')), 'identity': identity, 'settings': []}
+        if 'template' in node:
+            record['template']=accept(node['template'],f'{node_id} 模板来源')
         valid_settings, invalid_settings = [], set()
         for setting in node.get('settings', []):
             if re.search(r'color|颜色', str(setting.get('name', '')), re.I):
@@ -142,6 +144,13 @@ def build_handoff(raw: dict, evidence: dict, software: str = 'blender') -> dict:
             if not isinstance(name, str) or not name:
                 issues.append(f'{node_id} 参数缺少所属字段。')
                 continue
+            for field in ('address','measurement','enum_label','value_kind','dependency'):
+                if field in checked:
+                    metadata=accept(checked[field],f'{node_id}.{name} {field}')
+                    if field=='address' and metadata and (not metadata['value'].strip() or metadata.get('kind','unknown') not in ('ui_path','file_key','api_key','unknown')):
+                        issues.append(f'{node_id}.{name}：属性路径类别未知。')
+                        metadata=None
+                    checked[field]=metadata or {'value':'未知；原定位元数据未通过证据校验','basis':'unknown','state':'unknown','at':checked['at'],'evidence_ids':[]}
             if software == 'blender' and version_supported:
                 contract = CONTRACTS.get(record['type'])
                 if contract and name in contract['inputs'] and contract['inputs'][name] == 'vector':
@@ -153,7 +162,7 @@ def build_handoff(raw: dict, evidence: dict, software: str = 'blender') -> dict:
                             continue
             valid_settings.append(checked)
         record['settings'] = latest_observations([x for x in valid_settings if x['name'] not in invalid_settings],
-                                                  lambda x: x['name'], issues)
+                                                  lambda x: x.get('address',{}).get('value') if x.get('address',{}).get('basis') in ('visual','speech') else x['name'], issues)
         nodes[node_id] = record
         result['nodes'].append(record)
 
@@ -221,6 +230,27 @@ def build_handoff(raw: dict, evidence: dict, software: str = 'blender') -> dict:
         for node in nodes.values():
             if node['id'] not in reached:
                 issues.append(f'{node["id"]}：尚未确认通往 Material Output 的完整路径。')
+    parent_candidates=[]
+    invalid_children=set()
+    for edge in raw.get('hierarchy', []):
+        checked=accept(edge,'父子关系')
+        if not checked:
+            if isinstance(edge,dict) and isinstance(edge.get('child'),str):invalid_children.add(edge['child'])
+            continue
+        parent,child=checked.get('parent'),checked.get('child')
+        if not isinstance(parent,str) or not isinstance(child,str) or parent not in nodes or child not in nodes or parent==child:
+            issues.append('父子关系节点身份无效，未进入最终拓扑。')
+            if isinstance(child,str):invalid_children.add(child)
+            continue
+        parent_candidates.append(checked)
+    for checked in latest_observations(parent_candidates,lambda x:x['child'],issues):
+        parent,child=checked['parent'],checked['child']
+        if child in invalid_children:
+            issues.append(f'{child}：有无效父子变更，不能恢复旧拓扑。')
+            continue
+        if checked['basis']=='unknown' or checked['state']!='final':
+            result['unknowns'].append({**checked,'value':f'{parent} → {child} 父子关系待确认；'+checked['value']})
+        else:result['hierarchy'].append(checked)
     for shot in raw.get('screenshots', []):
         ref = shot.get('evidence_id')
         if ref in evidence and 'path' in evidence[ref] and shot.get('purpose') in ('effect', 'graph', 'detail'):
@@ -282,6 +312,8 @@ def render_handoff(job: Path, handoff: dict) -> Path:
 
     lines = ['# 复现入口', '', '> 仅依据视频提炼，尚未执行软件复现；先读本页，细节按链接回查。', '',
              '## 1. 目标效果与环境', '', fact_line(handoff['goal']), '']
+    from .execution import execution_guide, feedback_guide
+    lines[4:4]=execution_guide()
     if handoff.get('generation_warning'):
         lines[2:2] = ['> **入口未完成**：' + safe(handoff['generation_warning']), '']
     lines += ['- ' + fact_line(x) for x in handoff['environment'] + handoff['resources']] + ['']
@@ -308,11 +340,25 @@ def render_handoff(job: Path, handoff: dict) -> Path:
                 value += f'；{r["model"]}/{r["channel"]}，{r["range"]}，编码 {r["encoding"]}；原读数 {r["raw"]}'
             if item.get('note'):
                 value += '；' + item['note']
+            for field,title in (('address','完整路径'),('measurement','单位/基准/正方向'),('enum_label','枚举文字'),('value_kind','值类型'),('dependency','前提顺序')):
+                if item.get(field):
+                    value += '；'+title+'：'+fact_line(item[field])
             lines.append(f'| {node["id"]} | {cell(node["type"])} | {cell(value)} | {refs(item)} | {label(item)} |')
+        if node.get('template'):
+            template=node['template']
+            lines.append(f'| {node["id"]} | {cell(node["type"])} | 模板来源：{cell(template["value"])} | {refs(template)} | {label(template)} |')
     lines += ['', '## 4. 最终连线', '', '| 源节点 ID.输出端口 → 目标节点 ID.输入端口 | 依据 | 确认程度 |', '|---|---|---|']
     for link in handoff['links']:
         value = f'{link["from_node"]}.{link["from_socket"]} → {link["to_node"]}.{link["to_socket"]}'
         lines.append(f'| {cell(value)} | {refs(link)} | {label(link)} |')
+    if handoff.get('hierarchy'):
+        lines += ['', '| 父节点 → 子节点 | 依据 | 确认程度 |', '|---|---|---|']
+        lines += [f'| {cell(x["parent"])} → {cell(x["child"])} | {refs(x)} | {label(x)} |' for x in handoff['hierarchy']]
+    lines += ['', '属性定位未列出时仅有界面显示读数，不是可直接写入的文件/API键；不能自行补路径或枚举。', '']
+    for field,title in (('appearance','材质、贴图与UV'),('animation','动画与交付范围')):
+        lines += ['**'+title+'**', '']
+        lines += ['- '+fact_line(x) for x in handoff.get(field,[])] or ['- 尚无可靠提炼记录，不代表视频未涉及；若影响目标效果，需回查原图/视频。']
+        lines += ['']
     lines += ['', '## 5. 最短复现步骤与待确认项', '']
     # Construction order is explicitly a proposal; its underlying facts keep their provenance.
     lines += ['建议施工顺序（不是作者逐字操作）：', '']
@@ -324,9 +370,12 @@ def render_handoff(job: Path, handoff: dict) -> Path:
     if not pending and not handoff['issues']:
         lines += ['- 暂无结构校验疑点；仍不代表视觉效果已复现。']
     footer = ['[原始转写与截图](evidence.md)']
+    if (job/'checkpoints.md').exists():
+        footer.insert(0,'[按章节查阶段图](checkpoints.md)')
     if (job / 'tutorial.md').exists():
         footer.insert(0, '[按需查看完整过程](tutorial.md)')
     lines += ['', ' · '.join(footer), '']
+    lines += feedback_guide()
     from .util import write_text
     target = job / 'summary.md'
     write_text(target, '\n'.join(lines))

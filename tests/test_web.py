@@ -278,7 +278,7 @@ class WebTests(unittest.TestCase):
             self.assertEqual(len(transcript['segments']),3)
             document=read_json(result/'detailed.json')
             self.assertEqual(sum(len(c['steps']) for c in document['chapters']),3)
-            for name in ('summary.md','tutorial.md','evidence.md'):
+            for name in ('summary.md','tutorial.md','evidence.md','checkpoints.md'):
                 page=client.get(f'/tasks/{id}/view/{name}')
                 self.assertEqual(page.status_code,200)
                 self.assertNotIn('<script>alert',page.text)

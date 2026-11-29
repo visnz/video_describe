@@ -1,6 +1,6 @@
 # 给 SSH 部署 agent 的上线交接
 
-仓库：https://github.com/visnz/video_describe ，分支 main，应用版本0.4.2。开发端已完成代码和本地登录验证；这份交接不表示已在ECS部署。详细行为见 [FRIENDS.md](FRIENDS.md)。
+仓库：https://github.com/visnz/video_describe ，分支 main，应用版本0.4.3。开发端已完成代码和本地登录验证；这份交接不表示已在ECS部署。详细行为见 [FRIENDS.md](FRIENDS.md)。
 
 ## 环境与升级
 
@@ -80,8 +80,10 @@ curl --fail http://127.0.0.1:8000/readyz
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-healthz必须显示version=0.4.2，readyz为200；缺少版本说明可能仍在运行旧Web进程。开发端最后79项测试通过，包含合成视频/模拟百炼端到端；ECS请按实际执行结果回报，不声称已验证真实百炼调用。
+healthz必须显示version=0.4.3，readyz为200；缺少版本说明可能仍在运行旧Web进程。开发端最后86项测试通过，包含合成视频/模拟百炼端到端；ECS请按实际执行结果回报，不声称已验证真实百炼调用。
 
 通过站点域名检查：无Cookie访问主页回登录页、任务API返回401；原有完整代码能登录，公开短编号不能登录；普通用户不能访问管理员接口和他人的结果；管理员看到三档额度与使用记录；页面说明一天清理；上传403；正常状态轮询不被限速误伤。验证ZIP命名和过期规则可用合成/模拟数据，不自动调用真实云模型或重新跑用户视频；站主之后自行提交真实视频试用。
 
 完成后回报：部署commit、应用版本、站点HTTPS地址、Web/worker实际服务名与状态、healthz/readyz结果、三个公开账号编号/额度，以及仍未验证的事项。不要回报完整登录代码、API Key、.env内容或私密哈希。
+
+0.4.3附加验收：复现入口含阶段视觉对照与纯文字反馈约定；checkpoints.md在线需鉴权、可从summary.md打开并包含在新ZIP中。只需拉取并重启两个服务，无新增环境变量；新提示词不会自动补全旧结果缺失字段。

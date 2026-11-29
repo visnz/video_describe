@@ -9,7 +9,7 @@ from PIL import Image
 
 from .util import read_json, write_json, write_text
 
-DOCUMENTS = {'summary.md','tutorial.md','evidence.md','notes.md','narrative.md','narrative-summary.md'}
+DOCUMENTS = {'summary.md','tutorial.md','evidence.md','checkpoints.md','notes.md','narrative.md','narrative-summary.md'}
 STRUCTURED = {'rough.json','detailed.json','narrative-rough.json','narrative-detailed.json'}
 
 

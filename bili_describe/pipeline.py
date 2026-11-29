@@ -131,6 +131,8 @@ def analyze(job: Path, cloud: Cloud, segments: list[dict], mode: str, window: fl
     duration, chapters = manifest['duration'], []
     ocr_engine = None
     instructions = prompt('narrative' if profile == 'narrative' else ('analyze' if software == 'blender' else 'software'))
+    if profile == 'tutorial':
+        instructions += '\n' + prompt('parameter_metadata')
     for i in range(math.ceil(duration / window)):
         start, end = i * window, min((i + 1) * window, duration)
         selected = [s for s in segments if s['start'] < end and s['end'] > start]
@@ -184,6 +186,7 @@ def analyze(job: Path, cloud: Cloud, segments: list[dict], mode: str, window: fl
                 'evidence_ids','status','uncertainties','time_kind') if k in s} for s in c['steps']]
             } for c in chapters]
         inputs = {'software': software, 'duration': duration, 'chapters': inventory,
+                  'requested_context_not_source_evidence': context,
                   'transcript': segments, 'candidate_frames': candidates,
                   'note': '逐窗分析不是事实，必须用所附截图和原话复核。未附截图不得标画面确认。'}
         content = [{'type': 'text', 'text': json.dumps(inputs, ensure_ascii=False)}] + visual_content(job, candidates)

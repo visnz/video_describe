@@ -92,4 +92,27 @@ def validate_steps(data: dict, start: float, end: float, evidence: dict, profile
                     item['source_note'] = raw_source
                 if len(sources) > 1:
                     item['sources'] = list(dict.fromkeys(sources))
+                if field == 'parameters':
+                    for key in ('node_type','property_path','path_kind','unit','reference','positive_direction',
+                                'enum_label','value_kind','depends_on','template_path','template_node_id','basis'):
+                        if key in item and not isinstance(item[key],str):
+                            item.pop(key)
+                            note=f'{item["name"]}：附加字段 {key} 无有效文字，按未知处理，原读数保留。'
+                            if note not in step['uncertainties']:step['uncertainties'].append(note)
+                    if 'basis' in item:
+                        basis=item['basis']
+                        if basis not in ('visual','speech','unknown'):
+                            item['basis']='unknown'
+                            step['uncertainties'].append('参数确认类别无效，按未知处理。')
+                        if basis=='visual' and not any('time' in evidence[s] for s in sources):
+                            item['basis']='unknown'
+                            step['uncertainties'].append('参数画面确认缺少截图依据，按未知处理。')
+                        if basis=='speech' and not any('text' in evidence[s] for s in sources):
+                            item['basis']='unknown'
+                            step['uncertainties'].append('参数口述确认缺少字幕依据，按未知处理。')
+                    if item.get('value_kind')=='enum' and item.get('enum_label','unknown') in ('','unknown','未知'):
+                        note=f'{item["name"]}：枚举文字未确认，不能把数字序号直接当成可执行枚举。'
+                        if note not in step['uncertainties']:step['uncertainties'].append(note)
+        if step['uncertainties']:
+            step['status']='uncertain'
     return data

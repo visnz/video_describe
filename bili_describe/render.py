@@ -67,6 +67,8 @@ def render_document(job: Path, document: dict, mode: str, source_url: str = '') 
     render_evidence(job, rows, manifest)
     if document.get('profile') == 'narrative':
         return render_narrative(job, document, mode, manifest, source_url)
+    from .execution import render_checkpoints
+    render_checkpoints(job,document,manifest)
     detailed = mode == 'detailed'
     if not detailed:
         if document.get('reproduction'):
@@ -111,9 +113,16 @@ def render_document(job: Path, document: dict, mode: str, source_url: str = '') 
                 lines += ['实操补充（推断，需核对当前版本）：', '']
                 lines += ['- ' + safe(x) for x in step['supplemental_actions']] + ['']
             if detailed and step['parameters']:
-                lines += ['| 参数 | 设置 | 来源 |', '|---|---|---|']
-                lines += [f'| {cell(p["name"])} | {cell(p["value"])} | {source_links(p)} |'
-                          for p in step['parameters']] + ['']
+                lines += ['| 节点类型/显示名 | 属性全路径（路径类别） | 值 | 单位/基准/正方向 | 枚举文字 | 值类型/前提/模板 | 确认程度 | 时间点/帧号 |', '|---|---|---|---|---|---|---|---|']
+                source_index={x['id']:x for x in manifest['frames']+rows}
+                for p in step['parameters']:
+                    path=p.get('property_path') or '未知；仅有显示名'
+                    semantics=' / '.join(p.get(k) or '未知' for k in ('unit','reference','positive_direction'))
+                    constraints='；'.join(p[k] for k in ('value_kind','depends_on','template_path','template_node_id') if p.get(k)) or '未知'
+                    confidence={'visual':'画面确认','speech':'字幕／口述确认','unknown':'推测／未知'}.get(p.get('basis'),'未单列确认，见步骤')
+                    times=' / '.join(clock(source_index[s].get('time',source_index[s].get('start',0))) for s in p.get('sources',[p['source']]) if s in source_index)
+                    lines.append(f'| {cell(p.get("node_type", "未知")+" → "+p["name"])} | {cell(path)}（{cell(p.get("path_kind","unknown"))}） | {cell(p["value"])} | {cell(semantics)} | {cell(p.get("enum_label") or "未知/未记录")} | {cell(constraints)} | {confidence} | {times} · {source_links(p)} |')
+                lines += ['']
             if detailed and step['connections']:
                 lines += ['| 输出节点与插口 | 输入节点与插口 | 来源 |', '|---|---|---|']
                 lines += [f'| {cell(p["from"])} | {cell(p["to"])} | {source_links(p)} |'
@@ -129,21 +138,21 @@ def render_document(job: Path, document: dict, mode: str, source_url: str = '') 
                 review.append(f'步骤 {step_number}：包含推断或缺少清晰证据。')
     lines += ['## 待核对', ''] + (['- ' + safe(x) for x in review] if review else ['暂无被程序或模型标记的疑点；这不代表已通过实践验证。']) + ['']
     if detailed:
-        lines += ['## Agent 实践要求', '', '- 按章节顺序检查前置状态，再执行步骤。',
-                  '- 原教程软件版本未知或与当前版本不同时，先核对相关操作。',
-                  '- 遇到待核对参数，回查原图/视频；不要自动填入猜测值。',
-                  '- 每步对照预期结果，完成后另存工程。', '']
+        lines += ['## Agent 实践要求', '', '先按 [复现入口](summary.md) 的复刻约定执行；用 [阶段对照表](checkpoints.md) 逐段核对外观和进度。未列出的路径/单位/枚举仍是未知，不能自动补齐；实测调整与教程原值分开记录。', '']
     filename = 'tutorial.md' if detailed else 'summary.md'
     write_text(job / filename, '\n'.join(lines))
     return job / filename
 
 
 def render_tutorial_summary(job: Path, document: dict, manifest: dict, source_url: str) -> Path:
+    from .execution import execution_guide,feedback_guide
     lines = ['# ' + safe(Path(manifest['source_name']).stem) + ' · 粗略总结', '',
              safe(document.get('overview', '')), '',
              f'视频时长：{clock(manifest["duration"])}。本页用于理解思路；精确操作和参数请回查详细教程与原始证据。', '']
     if document.get('demo'):
         lines += ['> 合成测试资料，不代表真实教程识别效果。', '']
+    lines += execution_guide()
+    lines += ['[按章节查阶段图](checkpoints.md)', '']
     for n, chapter in enumerate(document['chapters'], 1):
         steps = chapter['steps']
         lines += [f'## {n}. {safe(chapter.get("title", "章节"))}', '', safe(chapter.get('summary', '')), '']
@@ -163,6 +172,7 @@ def render_tutorial_summary(job: Path, document: dict, manifest: dict, source_ur
     if (job / 'tutorial.md').exists():
         lines += ['[查看完整操作教程](tutorial.md)', '']
     result = job / 'summary.md'
+    lines += feedback_guide()
     write_text(result, '\n'.join(lines))
     return result
 
