@@ -121,7 +121,7 @@ class CloudTests(unittest.TestCase):
         ):
             with self.subTest(model=model, stage=stage), temporary() as folder:
                 cloud = Cloud(Path(folder))
-                with patch.object(cloud, '_request_one', return_value={}) as request:
+                with patch.object(cloud.policy, 'candidates', return_value=[model]), patch.object(cloud, '_request_one', return_value={}) as request:
                     cloud.request('/compatible-mode/v1/chat/completions', {
                         'model': model, 'messages': [{'role': 'user', 'content': 'Return JSON'}],
                         'max_tokens': 12000}, stage)
