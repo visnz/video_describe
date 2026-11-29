@@ -41,6 +41,7 @@ class Worker:
         directory=self.queue.task_dir(id)
         env=os.environ.copy()
         env['WEB_DATA_DIR']=str(self.settings.root)
+        env['BILI_DESCRIBE_LOCAL_MODE']='1' if self.settings.local_mode else '0'
         env['FFMPEG_THREADS']='1'
         env['OMP_NUM_THREADS']='1'
         env['BILI_LOCAL_MEDIA_ONLY']='1'
@@ -118,8 +119,8 @@ class Worker:
                 self.queue.setting('heartbeat','0')
 
 
-def main(once=False):
-    worker=Worker(Settings.from_env())
+def main(once=False,local_mode=False):
+    worker=Worker(Settings.from_env(local_mode=local_mode))
     for sig in (signal.SIGTERM,signal.SIGINT):
         signal.signal(sig,lambda *_:worker.stop.set())
     worker.run(once)

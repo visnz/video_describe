@@ -104,7 +104,7 @@ class TaskQueue:
             self.task_dir(id).mkdir(parents=True,exist_ok=True)
             user=db.execute('SELECT label FROM users WHERE id=?',(owner,)).fetchone()
             db.execute('INSERT INTO tasks(id,owner,title,state,options,created,updated,submitted_ip,user_label) VALUES(?,?,?,?,?,?,?,?,?)',
-                       (id, owner, title[:180], 'uploading' if uploading else 'queued', json.dumps(options), now, now,'',user['label'] if user else '旧会话-'+owner[:6]))
+                       (id, owner, title[:180], 'uploading' if uploading else 'queued', json.dumps(options), now, now,'',user['label'] if user else '本地用户' if owner=='local-user' else '旧会话-'+owner[:6]))
         return id
 
     def get(self, id):

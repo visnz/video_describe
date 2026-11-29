@@ -5,5 +5,5 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='app.css') }}">
 <script defer src="{{ url_for('static',filename='app.js') }}"></script></head>
 <body><header><a class="brand" href="/">◈ <span>VIDEO DESCRIBE</span></a><nav>
-{% if session.get('owner') %}<span class="pill">{{ '管理员' if admin else session.get('user_label','朋友空间') }}</span><button id="logout" class="quiet">退出</button>{% endif %}
+{% if session.get('owner') %}<span class="pill">{{ '本地免登录' if local_mode else '管理员' if admin else session.get('user_label','朋友空间') }}</span>{% if not local_mode %}<button id="logout" class="quiet">退出</button>{% endif %}{% endif %}
 </nav></header><main>{% block body %}{% endblock %}</main><footer>保留来源，明确未知。提炼资料不代表已在软件中复现。</footer></body></html>

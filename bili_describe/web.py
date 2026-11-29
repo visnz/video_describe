@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import ipaddress
 import html
 import hmac
 import re
@@ -93,7 +94,9 @@ def create_app(settings: Settings | None = None):
         raise ValueError('登录凭证有效期必须大于0小时。')
     queue=TaskQueue(settings.root,settings.max_pending,settings.per_owner,settings.daily_limit,settings.global_daily_limit)
     users=Users(settings.root)
-    if not settings.admin_hash and not (settings.allow_shared_password and settings.password_hash):
+    if settings.local_mode and settings.trust_proxy:
+        raise ValueError('本地免登录模式不接受反向代理。')
+    if not settings.local_mode and not settings.admin_hash and not (settings.allow_shared_password and settings.password_hash):
         with queue.connect() as db:
             if not db.execute('SELECT 1 FROM users WHERE enabled=1 LIMIT 1').fetchone():
                 raise ValueError('请配置管理员口令或先导入用户代码。')
@@ -124,12 +127,24 @@ def create_app(settings: Settings | None = None):
 
     @app.context_processor
     def context():
-        return {'csrf_token':csrf,'admin':session.get('admin',False)}
+        return {'csrf_token':csrf,'admin':session.get('admin',False),'local_mode':settings.local_mode}
 
     @app.before_request
     def authenticate():
         public=request.endpoint in ('login','health','ready','static')
-        if not public and session.get('owner'):
+        if settings.local_mode:
+            try:
+                local_peer=ipaddress.ip_address(request.remote_addr or '').is_loopback
+                local_host=urllib.parse.urlsplit('http://'+request.host).hostname in ('127.0.0.1','localhost','::1')
+            except ValueError:
+                local_peer=local_host=False
+            if not local_peer or not local_host:abort(403)
+            if session.get('owner')!='local-user' or not session.get('local_mode'):
+                session.clear()
+                session.update(owner='local-user',admin=True,user_label='本地用户',local_mode=True,permanent=True,csrf=secrets.token_urlsafe(24))
+            if request.endpoint=='login':
+                return redirect(url_for('index')) if request.method=='GET' else ('本地模式无需登录。',405)
+        if not settings.local_mode and not public and session.get('owner'):
             logged_in=session.get('authenticated_at')
             if (not isinstance(logged_in,(int,float)) or isinstance(logged_in,bool)
                     or not 0<=time.time()-logged_in<settings.session_hours*3600):
@@ -141,7 +156,7 @@ def create_app(settings: Settings | None = None):
             if request.path.startswith('/api/'):
                 abort(401)
             return redirect(url_for('login'))
-        if not public and session.get('owner') and not session.get('admin'):
+        if not settings.local_mode and not public and session.get('owner') and not session.get('admin'):
             account=users.get(session.get('account_id',''))
             if not (account and account['enabled']) and not (settings.allow_shared_password and session.get('legacy')):
                 session.clear()
@@ -430,14 +445,17 @@ def create_app(settings: Settings | None = None):
     return app
 
 
-def serve(host='127.0.0.1',port=8765):
+def serve(host='127.0.0.1',port=8765,local_mode=False):
+    if local_mode and host not in ('127.0.0.1','localhost','::1'):
+        raise ValueError('本地免登录模式只能监听127.0.0.1、localhost或::1；公网/局域网请使用带认证的服务器模式。')
     from waitress import serve as run
-    app=create_app()
+    app=create_app(Settings.from_env(local_mode=local_mode))
     import tempfile
     private_temp=app.extensions['web_settings'].root/'tmp'
     private_temp.mkdir(exist_ok=True)
     tempfile.tempdir=str(private_temp)
     print(f'Web: http://{host}:{port} ; 独立 worker 需另行启动。',flush=True)
+    if local_mode:print('本地免登录模式；仅允许本机访问。请用worker --local和同一--env-file启动处理进程。',flush=True)
     run(app,host=host,port=port,threads=4,connection_limit=32,channel_timeout=120,
         max_request_body_size=app.config['MAX_CONTENT_LENGTH'],inbuf_overflow=512*1024,
         clear_untrusted_proxy_headers=not app.extensions['web_settings'].trust_proxy)

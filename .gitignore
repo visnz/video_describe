@@ -25,5 +25,6 @@ quota.local.json
 /result/
 /remote-video-describe/
 web-data/
+local-data/
 *.pem
 *.key

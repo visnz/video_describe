@@ -8,7 +8,20 @@
 
 0.4.3在复现入口加入“按阶段看图、以外观和进度验收”的执行约定及默认纯文字反馈模板。新增checkpoints.md阶段查图索引，参数支持完整路径、单位基准、枚举文字、模板/依赖及材质/动画依据，缺失项不补成事实。见 [复刻方法与反馈](docs/EXECUTION_FEEDBACK.md)。
 
-## 网页启动（0.4.3）
+## 朋友本地部署：免登录（0.5.0）
+
+**把 [本地 Agent 部署指南](docs/LOCAL_AGENT.md) 发给朋友的 Agent 即可。** 文档包含Git/Python/FFmpeg安装、venv、自己的百炼API申请与配置、离线验收、首次调用、日常启停和排错；可从文档开头复制完整任务给Agent。
+
+本地安装Web依赖并使用local.env.example准备私有.env后，分别在两个终端启动：
+
+```powershell
+.\.venv\Scripts\python.exe -m bili_describe serve --local --host 127.0.0.1 --port 8765
+.\.venv\Scripts\python.exe -m bili_describe worker --local
+```
+
+打开 http://127.0.0.1:8765 ，不需要用户代码或管理员口令，模型使用自己的API Key。只允许本机访问，不开放到公网/局域网；ECS继续使用下方认证模式，不加--local。本地默认支持上传与链接；本地模板数据目录为local-data。不要覆盖现有.env，也不要把Key发给Agent或提交Git。
+
+## 服务器网页启动（0.5.0）
 
 当前采用独立用户代码登录、2/5/不限三档个人额度、全站每日10条保护；队列显示公开用户编号，不显示IP。视频、报告、截图、ZIP全部仅保留一天，使用记录继续保留。ZIP下载名含视频标题和公开用户编号，完整登录代码不会泄露到文件名。部署/私密账号导入见 [朋友站升级说明](docs/FRIENDS.md)。
 
@@ -41,7 +54,7 @@ python -m bili_describe worker
 
 部署参数、健康接口、资源限制和 Ubuntu 服务样例见 [Web 使用与部署](docs/WEB.md)；`deploy/` 提供 systemd 和 Nginx 配置模板。目前未在目标 Ubuntu ECS 上实测。
 
-## 朋友 clone 后从这里开始
+## CLI 离线上手（本地网页部署优先看上方指南）
 
 需要 Git、Python 3.11+、FFmpeg（含 ffprobe）。Windows 可先安装：
 

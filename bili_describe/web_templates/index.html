@@ -12,5 +12,5 @@
 <p id="queue-hint" class="small muted">页面每3秒自动更新。关掉页面后任务仍会继续。</p>
 {% if admin %}<button id="pause-queue" class="quiet">暂停领取新任务</button>{% endif %}
 <div id="task-list"><div class="empty">还没有任务。<br>先提交一个视频吧。</div></div></section></div>
-{% if admin %}<section class="panel admin-panel"><h2>用户限额</h2><p class="small muted">0 表示个人每日不限，仍受全站每日上限约束。北京时间00:00刷新。开始处理计一次，排队取消释放预留，处理后失败/取消不返还。停用后已有登录也失效。</p><div id="user-list"></div><h2>使用记录</h2><p class="small muted">文件到期清理，记录保留。Token 仅统计收到 usage 的请求，不是费用账单。</p><div id="usage-list"></div></section>{% endif %}
+{% if admin and not local_mode %}<section class="panel admin-panel"><h2>用户限额</h2><p class="small muted">0 表示个人每日不限，仍受全站每日上限约束。北京时间00:00刷新。开始处理计一次，排队取消释放预留，处理后失败/取消不返还。停用后已有登录也失效。</p><div id="user-list"></div><h2>使用记录</h2><p class="small muted">文件到期清理，记录保留。Token 仅统计收到 usage 的请求，不是费用账单。</p><div id="usage-list"></div></section>{% endif %}
 {% endblock %}

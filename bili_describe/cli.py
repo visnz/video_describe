@@ -28,8 +28,10 @@ def parser() -> argparse.ArgumentParser:
     web = sub.add_parser('serve', help='启动本地 Web API，不执行视频任务')
     web.add_argument('--host', default='127.0.0.1')
     web.add_argument('--port', type=int, default=8765)
+    web.add_argument('--local',action='store_true',help='本机免登录模式，只能绑定loopback地址')
     worker = sub.add_parser('worker', help='独立执行全局单任务队列')
     worker.add_argument('--once', action='store_true')
+    worker.add_argument('--local',action='store_true',help='配合serve --local，使用同一本地目录')
     sub.add_parser('hash-password', help='交互生成 Web 口令哈希，不保存明文')
     users=sub.add_parser('users',help='私有用户代码管理（不调用云端）')
     actions=users.add_subparsers(dest='users_action',required=True)
@@ -116,11 +118,11 @@ def main(argv=None) -> int:
             return 0
         if args.command == 'serve':
             from .web import serve
-            serve(args.host,args.port)
+            serve(args.host,args.port,local_mode=args.local)
             return 0
         if args.command == 'worker':
             from .web_worker import main as worker_main
-            worker_main(args.once)
+            worker_main(args.once,local_mode=args.local)
             return 0
         if args.command == 'models':
             from .billing import ModelPolicy
