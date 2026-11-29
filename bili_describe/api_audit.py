@@ -13,10 +13,15 @@ def record(job, model, stage, status, usage=None, started=None, http_status=None
     task=next((p for p in job.parents if p.parent.name=='tasks'),None)
     root=task.parent.parent if task else job
     root.mkdir(parents=True,exist_ok=True)
+    def numeric_usage(value):
+        if isinstance(value,list):return [numeric_usage(v) for v in value]
+        if not isinstance(value,dict):return None
+        return {k:v for k,v in value.items() if k in ('prompt_tokens','completion_tokens','total_tokens','input_tokens','output_tokens') and isinstance(v,(int,float)) and not isinstance(v,bool)}
+    usage=numeric_usage(usage)
     identifier=call_id or uuid.uuid4().hex
     with closing(sqlite3.connect(root/'api-audit.sqlite3',timeout=15)) as db:
         db.execute('CREATE TABLE IF NOT EXISTS calls(id TEXT PRIMARY KEY,task_id TEXT,model TEXT,stage TEXT,status TEXT,created REAL,elapsed REAL,http_status INTEGER,usage TEXT)')
-        db.execute('INSERT OR REPLACE INTO calls VALUES(?,?,?,?,?,?,?,?,?)',(identifier,task.name if task else '',str(model)[:120],str(stage)[:80],status,time.time(),max(0,time.time()-started) if started else None,http_status,json.dumps(usage,ensure_ascii=False) if usage is not None else None))
+        db.execute('INSERT OR REPLACE INTO calls VALUES(?,?,?,?,?,?,?,?,?)',(identifier,task.name if task else '',str(model)[:120],str(stage)[:80],status,started or time.time(),max(0,time.time()-started) if started else None,http_status,json.dumps(usage,ensure_ascii=False) if usage is not None else None))
         db.commit()
     return identifier
 

@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import time
 from pathlib import Path
 
 from .media import get_frame, prepare
@@ -151,6 +152,7 @@ def analyze(job: Path, cloud: Cloud, segments: list[dict], mode: str, window: fl
         instructions += '\n' + prompt('parameter_metadata')
     for i in range(math.ceil(duration / window)):
         start, end = i * window, min((i + 1) * window, duration)
+        write_json(job/'progress.json',dict(stage='analyze',window=i+1,total=math.ceil(duration/window),completed=i,updated=time.time()))
         selected = [s for s in segments if s['start'] < end and s['end'] > start]
         frames = [get_frame(job, start + j * interval) for j in range(max(1, math.ceil((end - start) / interval)))]
         evidence = {r['id']: r for r in selected + frames}
@@ -189,12 +191,14 @@ def analyze(job: Path, cloud: Cloud, segments: list[dict], mode: str, window: fl
         full_evidence = {r['id']: r for r in selected + all_frames if r['id'] in chapter.get('_evidence_ids', evidence)}
         validate_steps(chapter, start, end, full_evidence, profile)
         chapters.append(chapter)
+        write_json(job/'progress.json',dict(stage='analyze',window=i+1,total=math.ceil(duration/window),completed=i+1,updated=time.time()))
     if not any(c['steps'] for c in chapters):
         raise ValueError('整段视频均未提取出有效内容。原始证据已保存，请检查内容或模型。')
     # The handoff replaces the tutorial overview request; it never replaces the process chapters.
     if profile == 'tutorial':
         manifest = read_json(job / 'manifest.json')
         candidates = choose_frames(manifest['frames'], chapters)
+        write_json(job/'progress.json',dict(stage='handoff',completed=len(chapters),total=len(chapters),updated=time.time()))
         # The full chapters remain the tutorial. The handoff needs identity/settings/
         # uncertainty inventories, not another copy of every verbose action/result.
         inventory = [{k:c[k] for k in ('title','summary','software_version') if k in c} | {

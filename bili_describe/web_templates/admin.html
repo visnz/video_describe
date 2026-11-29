@@ -1,6 +1,12 @@
 {% extends 'base.html' %}{% block body %}
-<h1>管理后台</h1><p><a href="/">队列、用户额度与账号启停 →</a></p>
-<section class="panel"><h2>运行与空间</h2><pre id="admin-overview">读取中</pre></section>
-<section class="panel admin-panel"><h2>API 调用记录</h2><p class="small muted">长期保留元数据。started 表示尚无结束记录，可能中断；超时/失败不代表未计费。usage为空表示未知，缓存命中不代表发起新请求。</p><div id="audit-list"></div></section>
+<h1>管理后台</h1><p><a href="/">返回提交页面</a> · <span id="admin-status">连接中</span></p>
+<nav class="admin-tabs"><a href="#overview">总览与控制</a><a href="#queue">任务队列</a><a href="#accounts">用户口令</a><a href="#storage">空间清理</a><a href="#calls">API明细</a><a href="#actions">操作记录</a></nav>
+<p id="admin-message" role="status"></p>
+<section id="overview" class="panel admin-panel"><h2>总览与控制</h2><pre id="admin-overview"></pre><form id="control-form"><label>全站每日额度（0不限） <input name="limit" type="number" min="0" max="10000" required></label><label><input name="paused" type="checkbox">暂停领取</label><label><input name="submissions" type="checkbox">暂停新提交</label><button>保存控制设置</button></form></section>
+<section id="queue" class="panel admin-panel"><h2>任务队列</h2><p class="small muted">显示最近100条记录；窗口进度不是整个任务百分比。续跑优先复用有效缓存，模型或提示词改变可能使缓存失效并新增计费。</p><input id="task-filter" placeholder="筛选标题、用户或状态"><div id="admin-tasks" class="admin-scroll"></div></section>
+<section id="accounts" class="panel admin-panel"><h2>用户与口令</h2>{% if not local_mode %}<form id="create-user"><input name="name" placeholder="角色前缀" maxlength="20" required><input name="limit" type="number" min="0" max="10000" value="2" required><button>新增用户</button></form><pre id="new-code" hidden></pre><p class="small muted">完整代码只在新增/重置时返回，请当场保存；不写入操作日志。停用不删除历史，重置也不更换用户身份。</p><div id="admin-users" class="admin-scroll"></div><details><summary>修改管理员口令</summary><form id="password-form"><input name="current" type="password" autocomplete="current-password" placeholder="当前口令" required><input name="new" type="password" autocomplete="new-password" minlength="12" maxlength="256" placeholder="新口令（至少12字符）" required><input name="confirm" type="password" autocomplete="new-password" placeholder="再次输入" required><button>修改并重新登录</button></form></details>{% else %}<p>本地免登录模式无需账号管理。</p>{% endif %}</section>
+<section id="storage" class="panel admin-panel"><h2>空间与到期清理</h2><pre id="admin-storage"></pre><p class="small muted">空间统计每分钟更新。只清理过期且未使用的文件，数据库和历史记录保留。运行中拒绝手动清理。</p><button id="cleanup-preview">预览清理</button><pre id="cleanup-info"></pre><button id="cleanup-confirm" hidden>确认清理过期文件</button></section>
+<section id="calls" class="panel admin-panel"><h2>API调用记录</h2><p class="small muted">最近200条，记录从升级后开始。失败或超时可能已计费；started表示没有结束记录。usage为空是未知，不能当作零费用。缓存命中不是新请求。</p><input id="call-filter" placeholder="筛选任务、模型、阶段或状态"><div id="audit-list" class="admin-scroll"></div></section>
+<section id="actions" class="panel admin-panel"><h2>管理操作审计</h2><div id="admin-actions" class="admin-scroll"></div></section>
 <script src="{{ url_for('static',filename='admin.js') }}" defer></script>
 {% endblock %}

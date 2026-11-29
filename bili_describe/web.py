@@ -96,7 +96,7 @@ def create_app(settings: Settings | None = None):
     users=Users(settings.root)
     if settings.local_mode and settings.trust_proxy:
         raise ValueError('本地免登录模式不接受反向代理。')
-    if not settings.local_mode and not settings.admin_hash and not (settings.allow_shared_password and settings.password_hash):
+    if not settings.local_mode and not (queue.setting('admin_password_hash') or settings.admin_hash) and not (settings.allow_shared_password and settings.password_hash):
         with queue.connect() as db:
             if not db.execute('SELECT 1 FROM users WHERE enabled=1 LIMIT 1').fetchone():
                 raise ValueError('请配置管理员口令或先导入用户代码。')
@@ -158,10 +158,14 @@ def create_app(settings: Settings | None = None):
             return redirect(url_for('login'))
         if not settings.local_mode and not public and session.get('owner') and not session.get('admin'):
             account=users.get(session.get('account_id',''))
-            if not (account and account['enabled']) and not (settings.allow_shared_password and session.get('legacy')):
+            if not (account and account['enabled'] and session.get('authenticated_at',0)>=account.get('rotated_at',0)) and not (settings.allow_shared_password and session.get('legacy')):
                 session.clear()
                 if request.path.startswith('/api/'):abort(401)
                 return redirect(url_for('login'))
+        if not settings.local_mode and not public and session.get('admin') and session.get('authenticated_at',0)<float(queue.setting('admin_rotated_at') or 0):
+            session.clear()
+            if request.path.startswith('/api/'):abort(401)
+            return redirect(url_for('login'))
         if request.method in ('POST','PUT','DELETE'):
             received=request.headers.get('X-CSRF-Token','') or (request.form.get('csrf','') if request.endpoint=='login' else '')
             expected=session.get('csrf','')
@@ -207,7 +211,8 @@ def create_app(settings: Settings | None = None):
                     abort(429)
             password=request.form.get('password','')
             # Bound expensive password hashing and never echo the submitted value.
-            is_admin=bool(settings.admin_hash and len(password)<=256 and check_password_hash(settings.admin_hash,password))
+            admin_hash=queue.setting('admin_password_hash') or settings.admin_hash
+            is_admin=bool(admin_hash and len(password)<=256 and check_password_hash(admin_hash,password))
             account=users.authenticate(password) if not is_admin else None
             legacy=bool(settings.allow_shared_password and settings.password_hash and len(password)<=256 and check_password_hash(settings.password_hash,password)) if not account and not is_admin else False
             valid=is_admin or account or legacy
@@ -434,19 +439,9 @@ def create_app(settings: Settings | None = None):
         if not session.get('admin'):abort(403)
         return render_template('admin.html')
 
-    storage_cache={'at':0,'value':{}}
     @app.get('/api/admin/overview')
     def admin_overview():
-        if not session.get('admin'):abort(403)
-        if time.time()-storage_cache['at']>60:
-            sizes={}
-            for name in ('download-cache','tasks'):
-                folder=settings.root/name
-                sizes[name]=sum(p.stat().st_size for p in folder.rglob('*') if p.is_file() and not p.is_symlink()) if folder.exists() else 0
-            disk=shutil.disk_usage(settings.root)
-            storage_cache.update(at=time.time(),value=dict(bytes=sizes,disk_free=disk.free,disk_total=disk.total,sampled_at=time.time()))
-        from .api_audit import rows as audit_rows
-        return jsonify(worker_alive=worker_alive(),paused=queue.setting('paused')=='1',storage=storage_cache['value'],calls=audit_rows(settings.root))
+        return app.view_functions['dashboard']()
 
     @app.get('/healthz')
     def health():
@@ -461,6 +456,8 @@ def create_app(settings: Settings | None = None):
         alive=worker_alive()
         return jsonify(ready=alive),200 if alive else 503
 
+    from .admin import register_admin
+    register_admin(app,queue,users,settings)
     return app
 
 

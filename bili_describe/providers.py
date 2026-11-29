@@ -172,6 +172,9 @@ class Cloud:
             except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError):
                 record(self.job,payload.get('model',''),label,'network_error_or_timeout',started=started,call_id=call_id)
                 raise RuntimeError(f'{label} 网络失败或超时。检查代理后重跑；本次请求可能已计费。') from None
+            except (ValueError, ProviderError):
+                record(self.job,payload.get('model',''),label,'provider_or_response_error',started=started,call_id=call_id)
+                raise
         raise RuntimeError('请求失败。')
 
     def chat(self, model: str, messages: list[dict], label: str) -> str:

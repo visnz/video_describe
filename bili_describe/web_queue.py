@@ -40,6 +40,8 @@ class TaskQueue:
                 password_hash TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
                 daily_limit INTEGER NOT NULL DEFAULT 2, created REAL NOT NULL);
             ''')
+            user_columns={r['name'] for r in db.execute('PRAGMA table_info(users)')}
+            if 'rotated_at' not in user_columns:db.execute('ALTER TABLE users ADD COLUMN rotated_at REAL NOT NULL DEFAULT 0')
             columns={row['name'] for row in db.execute('PRAGMA table_info(tasks)')}
             if 'submitted_ip' not in columns:
                 db.execute("ALTER TABLE tasks ADD COLUMN submitted_ip TEXT NOT NULL DEFAULT ''")
@@ -60,12 +62,14 @@ class TaskQueue:
                 return self.quota(owner,connection)
         account=db.execute('SELECT * FROM users WHERE id=?',(owner,)).fetchone()
         limit=account['daily_limit'] if account else self.daily_limit
+        configured=db.execute("SELECT value FROM settings WHERE key='global_daily_limit'").fetchone()
+        global_limit=int(configured['value']) if configured else self.global_daily_limit
         cutoff=self.day_start()
         used=db.execute('SELECT COUNT(*) FROM tasks WHERE owner=? AND started_at>=?',(owner,cutoff)).fetchone()[0]
         reserved=db.execute("SELECT COUNT(*) FROM tasks WHERE owner=? AND state IN ('queued','uploading') AND started_at IS NULL",(owner,)).fetchone()[0]
         total=db.execute('SELECT COUNT(*) FROM tasks WHERE started_at>=?',(cutoff,)).fetchone()[0]
         held=db.execute("SELECT COUNT(*) FROM tasks WHERE state IN ('queued','uploading') AND started_at IS NULL").fetchone()[0]
-        return dict(limit=limit,used=used,reserved=reserved,global_limit=self.global_daily_limit,
+        return dict(limit=limit,used=used,reserved=reserved,global_limit=global_limit,
                     global_used=total,global_reserved=held,timezone='UTC+08:00',enabled=bool(account['enabled']) if account else True)
 
     @contextmanager
@@ -91,6 +95,8 @@ class TaskQueue:
         now, id = time.time(), uuid.uuid4().hex
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            held=db.execute("SELECT value FROM settings WHERE key='submissions_paused'").fetchone()
+            if held and held[0]=='1':raise QueueFull('管理员已暂停新提交。')
             quota=self.quota(owner,db)
             if not quota['enabled']:
                 raise QueueFull('此用户代码已停用。')
@@ -185,6 +191,14 @@ class TaskQueue:
             db.execute("UPDATE tasks SET state='failed',outcome='failed',finished_at=?,error='worker 中断；不会自动重试可能已计费的请求。',updated=? WHERE state='running'", (time.time(),time.time()))
 
     def cleanup(self, retention_hours=24):
+        try:
+            with worker_lock(self.root,'cleanup.lock'):
+                self._cleanup_impl(retention_hours)
+            return True
+        except RuntimeError:
+            return False
+
+    def _cleanup_impl(self, retention_hours=24):
         cutoff = time.time() - retention_hours * 3600
         with self.connect() as db:
             rows=[dict(x) for x in db.execute("SELECT * FROM tasks WHERE (state IN ('completed','failed','cancelled') AND COALESCE(finished_at,updated)<?) OR (state='uploading' AND updated<?)",
