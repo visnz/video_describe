@@ -429,6 +429,25 @@ def create_app(settings: Settings | None = None):
         heartbeat=float(queue.setting('heartbeat') or '0')
         return time.time()-heartbeat<30
 
+    @app.get('/admin')
+    def admin_panel():
+        if not session.get('admin'):abort(403)
+        return render_template('admin.html')
+
+    storage_cache={'at':0,'value':{}}
+    @app.get('/api/admin/overview')
+    def admin_overview():
+        if not session.get('admin'):abort(403)
+        if time.time()-storage_cache['at']>60:
+            sizes={}
+            for name in ('download-cache','tasks'):
+                folder=settings.root/name
+                sizes[name]=sum(p.stat().st_size for p in folder.rglob('*') if p.is_file() and not p.is_symlink()) if folder.exists() else 0
+            disk=shutil.disk_usage(settings.root)
+            storage_cache.update(at=time.time(),value=dict(bytes=sizes,disk_free=disk.free,disk_total=disk.total,sampled_at=time.time()))
+        from .api_audit import rows as audit_rows
+        return jsonify(worker_alive=worker_alive(),paused=queue.setting('paused')=='1',storage=storage_cache['value'],calls=audit_rows(settings.root))
+
     @app.get('/healthz')
     def health():
         try:

@@ -1,0 +1,6 @@
+{% extends 'base.html' %}{% block body %}
+<h1>管理后台</h1><p><a href="/">队列、用户额度与账号启停 →</a></p>
+<section class="panel"><h2>运行与空间</h2><pre id="admin-overview">读取中</pre></section>
+<section class="panel admin-panel"><h2>API 调用记录</h2><p class="small muted">长期保留元数据。started 表示尚无结束记录，可能中断；超时/失败不代表未计费。usage为空表示未知，缓存命中不代表发起新请求。</p><div id="audit-list"></div></section>
+<script src="{{ url_for('static',filename='admin.js') }}" defer></script>
+{% endblock %}

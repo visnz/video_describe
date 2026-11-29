@@ -115,6 +115,8 @@ class Cloud:
             try:
                 value = read_json(cache)
                 self.budget['hits'] += 1
+                from .api_audit import record
+                record(self.job,payload.get('model',''),label,'cache_hit')
                 return value
             except (json.JSONDecodeError, UnicodeError):
                 cache.rename(cache.with_suffix('.corrupt'))
@@ -127,6 +129,9 @@ class Cloud:
             if self.budget['calls'] >= self.max_calls:
                 raise RuntimeError('达到 --max-calls 云请求上限。已完成结果保留，可提高上限后继续。')
             self.budget['calls'] += 1
+            started=time.time()
+            from .api_audit import record
+            call_id=record(self.job,payload.get('model',''),label,'started')
             try:
                 with urllib.request.urlopen(request, timeout=float(os.environ.get('API_TIMEOUT', '240'))) as response:
                     raw = response.read().decode('utf-8')
@@ -137,14 +142,17 @@ class Cloud:
                 for event in events or [value]:
                     if event.get('code'):
                         code = re.sub(r'[^A-Za-z0-9_.-]', '', str(event['code']))[:80]
+                        record(self.job,payload.get('model',''),label,'provider_error',started=started,call_id=call_id)
                         raise ProviderError(f'{label} 业务错误：{code}。检查模型授权、地域和音频规格。', code=code)
                 write_json(cache, value)
+                record(self.job,payload.get('model',''),label,'success',[x.get('usage',{}) for x in events] if events else value.get('usage',{}),started,200,call_id)
                 with (self.job / 'usage.jsonl').open('a', encoding='utf-8') as stream:
                     stream.write(json.dumps({'stage': label, 'model': payload.get('model'),
                         'usage': [x.get('usage', {}) for x in events] if events else value.get('usage', {}),
                         'cache_key': key, 'quota_status': quota_status}, ensure_ascii=False) + '\n')
                 return value
             except urllib.error.HTTPError as exc:
+                record(self.job,payload.get('model',''),label,'http_error',started=started,http_status=exc.code,call_id=call_id)
                 code = ''
                 try:
                     body = json.loads(exc.read(65536))
@@ -162,6 +170,7 @@ class Cloud:
                         429: '限流或配额不足', 400: '模型或请求参数不匹配'}.get(exc.code, '服务请求失败')
                 raise ProviderError(f'{label} HTTP {exc.code}：{hint}。已完成片段可继续复用。', code, exc.code) from None
             except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError):
+                record(self.job,payload.get('model',''),label,'network_error_or_timeout',started=started,call_id=call_id)
                 raise RuntimeError(f'{label} 网络失败或超时。检查代理后重跑；本次请求可能已计费。') from None
         raise RuntimeError('请求失败。')
 

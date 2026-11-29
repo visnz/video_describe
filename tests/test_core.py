@@ -140,7 +140,7 @@ class CloudTests(unittest.TestCase):
             self.assertEqual(cloud.budget['hits'], 1)
             for path in Path(folder).rglob('*'):
                 if path.is_file():
-                    self.assertNotIn('test-secret', path.read_text(encoding='utf-8'))
+                    self.assertNotIn(b'test-secret', path.read_bytes())
 
     def test_auth_error_is_not_retried_or_body_logged(self):
         with temporary() as folder, patch.dict(os.environ, {'DASHSCOPE_API_KEY': 'test-secret'}):
